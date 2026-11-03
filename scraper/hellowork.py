@@ -100,8 +100,10 @@ def search_jobs(
             href = link.get_attribute("href") or ""
             job_url = href if href.startswith("http") else BASE_URL + href
 
-            title_el = card.query_selector('h3 p.typo-l, h3 p.typo-xl')
-            company_el = card.query_selector("h3 p.typo-s")
+            # Tag-agnostic on purpose: Hellowork switched these from <p> to
+            # <span> once, which silently blanked every title and company.
+            title_el = card.query_selector("h3 .typo-l, h3 .typo-xl")
+            company_el = card.query_selector("h3 .typo-s")
             location_el = card.query_selector('[data-cy="localisationCard"]')
             contract_el = card.query_selector('[data-cy="contractCard"]')
 
@@ -111,11 +113,16 @@ def search_jobs(
                 logger.warning("Skipping card with unparsable URL: %s", job_url)
                 continue
 
+            title = title_el.inner_text().strip() if title_el else ""
+            if not title:
+                logger.warning("Skipping card without title (selectors outdated?): %s", job_url)
+                continue
+
             listings.append(
                 JobListing(
                     source_id=source_id,
                     url=job_url,
-                    title=(title_el.inner_text().strip() if title_el else ""),
+                    title=title,
                     company=(company_el.inner_text().strip() if company_el else None),
                     location=(location_el.inner_text().strip() if location_el else None),
                     contract_type=(contract_el.inner_text().strip() if contract_el else None),

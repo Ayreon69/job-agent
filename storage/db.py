@@ -157,7 +157,9 @@ def upsert_job(conn: psycopg.Connection, job: Job) -> bool:
              contract_type, salary, experience, description, published_at)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (source, source_id) DO UPDATE SET
-            url = EXCLUDED.url, title = EXCLUDED.title, company = EXCLUDED.company,
+            url = EXCLUDED.url,
+            title = COALESCE(NULLIF(EXCLUDED.title, ''), jobs.title),
+            company = COALESCE(EXCLUDED.company, jobs.company),
             location = EXCLUDED.location, contract_type = EXCLUDED.contract_type,
             salary = EXCLUDED.salary, experience = EXCLUDED.experience,
             description = EXCLUDED.description, published_at = EXCLUDED.published_at,
