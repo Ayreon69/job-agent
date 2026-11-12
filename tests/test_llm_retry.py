@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 from mistralai.client.errors.sdkerror import SDKError
-from scoring.llm import _call_with_retry
+from scoring.llm import MINUTE_WINDOW_WAIT_SECONDS, _call_with_retry
 
 
 def _make_429() -> SDKError:
@@ -96,12 +96,33 @@ def test_exponential_backoff_timing() -> bool:
     return ok
 
 
+def test_minute_quota_waits_for_window() -> bool:
+    """429 with x-ratelimit-remaining-req-minute: 0 -> wait out the minute
+    window (session 21: free tier at 2 req/min, 2+4+8 s retries all failed)."""
+    response = httpx.Response(
+        status_code=429, request=httpx.Request("POST", "http://test"), text="rate limited",
+        headers={"x-ratelimit-limit-req-minute": "2", "x-ratelimit-remaining-req-minute": "0"},
+    )
+    calls = MagicMock(side_effect=[SDKError("Rate limit exceeded", response), "ok"])
+    sleep_calls = []
+    original_sleep = time.sleep
+    time.sleep = lambda s: sleep_calls.append(s)
+    try:
+        result = _call_with_retry(calls, max_retries=3, backoff_base_seconds=1.0)
+    finally:
+        time.sleep = original_sleep
+    ok = result == "ok" and sleep_calls == [MINUTE_WINDOW_WAIT_SECONDS]
+    print(f"[{'OK' if ok else 'FAIL'}] minute quota waits for window: sleeps={sleep_calls} (expected [{MINUTE_WINDOW_WAIT_SECONDS}])")
+    return ok
+
+
 def main() -> None:
     results = [
         test_succeeds_after_two_429s(),
         test_exhausts_retries_then_raises(),
         test_non_429_not_retried(),
         test_exponential_backoff_timing(),
+        test_minute_quota_waits_for_window(),
     ]
     passed = sum(results)
     print(f"\n{passed}/{len(results)} cas passés")

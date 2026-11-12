@@ -54,6 +54,24 @@ def _get_client() -> Mistral:
     return Mistral(api_key=api_key)
 
 
+# Mistral's 429 for a spent per-minute quota carries
+# x-ratelimit-remaining-req-minute: 0 (observed 2026-11-12, with
+# x-ratelimit-limit-req-minute: 2 on the free tier). Waiting just over a
+# minute guarantees the window has reopened. Other 429s (code 3505,
+# "backend_out_of_capacity") don't carry it and keep the short backoff.
+MINUTE_WINDOW_WAIT_SECONDS = 61.0
+
+
+def _minute_quota_exhausted(exc: SDKError) -> bool:
+    headers = getattr(exc, "headers", None)
+    if headers is None:
+        raw_response = getattr(exc, "raw_response", None)
+        headers = getattr(raw_response, "headers", None)
+    if headers is None:
+        return False
+    return headers.get("x-ratelimit-remaining-req-minute") == "0"
+
+
 def _call_with_retry(
     make_request,
     max_retries: int = DEFAULT_MAX_RETRIES,
@@ -78,6 +96,11 @@ def _call_with_retry(
             if status_code != RATE_LIMIT_STATUS_CODE or attempt > max_retries:
                 raise
             delay = backoff_base_seconds * (2 ** (attempt - 1))
+            if _minute_quota_exhausted(exc):
+                # Per-minute window spent: no backoff of a few seconds can
+                # succeed before it reopens (seen session 21, free tier at
+                # 2 req/min: 2+4+8 s of retries all failed).
+                delay = max(delay, MINUTE_WINDOW_WAIT_SECONDS)
             logger.warning(
                 "Rate limit Mistral (429) — tentative %d/%d, nouvel essai dans %.0fs",
                 attempt, max_retries, delay,
