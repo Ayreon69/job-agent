@@ -57,11 +57,16 @@ _NEVER = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def _other_source_rows(conn, source: str) -> list[dict]:
-    """Stored offers of every other source, for scraper/cross_source.py."""
+    """Active stored offers of every other source, for
+    scraper/cross_source.py. Archived ones are left out: an offer one source
+    stopped listing 30 days ago can't stand in for the same position freshly
+    published on another (its link is dead), so the new one is stored."""
     return [
         {"id": r[0], "source": r[1], "title": r[2], "company": r[3], "location": r[4], "description": r[5]}
         for r in conn.execute(
-            "SELECT id, source, title, company, location, description FROM jobs WHERE source != %s", (source,)
+            "SELECT id, source, title, company, location, description FROM jobs "
+            "WHERE source != %s AND archived_at IS NULL",
+            (source,),
         ).fetchall()
     ]
 

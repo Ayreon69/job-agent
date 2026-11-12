@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from db_fixture import temp_database
 from scraper.cross_source import companies_match, find_twin, is_cross_source_twin, same_place
 from scraper.run import _store_jobs, store_jobup_jobs
-from storage.db import connect
+from storage.db import archive_jobs, connect
 
 TEXT_A = " ".join(f"mission{i} competence{i}" for i in range(80))
 TEXT_B = " ".join(f"autre{i} texte{i}" for i in range(80))
@@ -124,6 +124,12 @@ def store_scenarios() -> int:
             new = _store_jobs(conn, [_job("linkedin", "111", "Senior AI Engineer", "Nexthink", "Lausanne, Vaud, Switzerland", TEXT_A)])
             failures += check("offre déjà stockée : simple rafraîchissement", new, 0)
             failures += check("total en base", conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 4)
+
+            # An archived offer (dead link) no longer stands in for the same
+            # position freshly published on another source.
+            archive_jobs(conn, [conn.execute("SELECT id FROM jobs WHERE source_id = 'uuid-talan'").fetchone()[0]])
+            new = _store_jobs(conn, [_job("linkedin", "444", "Lead Data Analyst", "Talan", "Genève, Geneva, Switzerland", TEXT_A)])
+            failures += check("jumeau archivé : la nouvelle offre est stockée", new, 1)
     return failures
 
 
@@ -144,7 +150,7 @@ def main() -> None:
     total += 2
 
     failures += store_scenarios()
-    total += 5
+    total += 6
 
     print(f"\n{total - failures}/{total} cas passés")
     if failures:

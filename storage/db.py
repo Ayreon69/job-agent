@@ -47,6 +47,13 @@ def _sql_values(values: tuple[str, ...]) -> str:
 # analyses : le contenu personnel (points forts, écarts détaillés, analyse
 # rédigée, traces des agents), servi par l'API au seul propriétaire.
 #
+# archived_at : rempli par storage.cleanup quand une offre n'a plus été vue
+# depuis 30 jours. L'offre sort du dashboard et du batch mais reste en base
+# avec son score et son verdict : les verdicts sont la vérité de référence de
+# scoring/eval, les supprimer avec l'offre vidait le jeu d'évaluation au fil
+# du temps. NULL = offre active. Revue par une collecte, elle redevient
+# active (upsert_job, refresh_job, mark_seen).
+#
 # last_seen_at reste nullable : 16 lignes héritées de SQLite n'en ont pas
 # (insérées avant que upsert_job ne le renseigne, session 19), et les juger
 # sur scraped_at les ferait supprimer par storage.cleanup — décision laissée
@@ -74,6 +81,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     sector text,
     gaps_count integer,
     uncertain_count integer,
+    archived_at timestamptz,
     UNIQUE (source, source_id)
 );
 
@@ -88,6 +96,10 @@ CREATE TABLE IF NOT EXISTS analyses (
     generation_trace jsonb,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Bases créées avant l'archivage : CREATE TABLE IF NOT EXISTS ne touche pas
+-- une table existante, la colonne s'ajoute donc à part.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 """
 
 
@@ -143,7 +155,8 @@ def upsert_job(conn: psycopg.Connection, job: Job) -> bool:
 
     status, user_verdict, scraped_at (first seen) and the scoring summary
     are never touched: they're this app's own judgment or history, not
-    scraped data.
+    scraped data. An archived offer found again becomes active again, with
+    the score and verdict it had.
 
     Returns True if a new row was inserted, False if an existing one was
     refreshed. `xmax = 0` tells the two apart: xmax is the id of the
@@ -163,7 +176,7 @@ def upsert_job(conn: psycopg.Connection, job: Job) -> bool:
             location = EXCLUDED.location, contract_type = EXCLUDED.contract_type,
             salary = EXCLUDED.salary, experience = EXCLUDED.experience,
             description = EXCLUDED.description, published_at = EXCLUDED.published_at,
-            last_seen_at = now()
+            last_seen_at = now(), archived_at = NULL
         RETURNING (xmax = 0)
         """,
         (
@@ -195,7 +208,8 @@ def refresh_job(conn: psycopg.Connection, job_id: int, job: Job) -> None:
         UPDATE jobs SET
             source_id = %s, url = %s, title = %s, company = %s, location = %s,
             contract_type = %s, salary = %s, experience = %s,
-            description = %s, published_at = %s, last_seen_at = now()
+            description = %s, published_at = %s, last_seen_at = now(),
+            archived_at = NULL
         WHERE id = %s
         """,
         (
@@ -219,8 +233,15 @@ def mark_seen(conn: psycopg.Connection, job_ids: list[int]) -> None:
     but their detail pages weren't re-fetched (LinkedIn, to keep the request
     volume low — see scraper/linkedin.py). Stored fields stay as first
     fetched. One statement for the whole list (`= ANY` takes a Python list
-    as a Postgres array) rather than one round trip per offer."""
-    conn.execute("UPDATE jobs SET last_seen_at = now() WHERE id = ANY(%s)", (job_ids,))
+    as a Postgres array) rather than one round trip per offer. Like every
+    sighting, it makes an archived offer active again."""
+    conn.execute("UPDATE jobs SET last_seen_at = now(), archived_at = NULL WHERE id = ANY(%s)", (job_ids,))
+
+
+def archive_jobs(conn: psycopg.Connection, job_ids: list[int]) -> None:
+    """Take offers out of the dashboard and the batch without deleting them
+    (see archived_at above). Already-archived ones keep their first date."""
+    conn.execute("UPDATE jobs SET archived_at = now() WHERE id = ANY(%s) AND archived_at IS NULL", (job_ids,))
 
 
 def set_job_status(conn: psycopg.Connection, job_id: int, status: str) -> None:

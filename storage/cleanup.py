@@ -1,6 +1,14 @@
-"""Delete stale job offers — one that hasn't shown up in any scraping run
+"""Archive stale job offers — one that hasn't shown up in any scraping run
 for a while has very likely expired, been filled, or been taken down, and
-isn't worth keeping in the database or cluttering the dashboard.
+isn't worth cluttering the dashboard or spending LLM calls on.
+
+Archived, not deleted (jobs.archived_at, see storage/db.py): the offer
+leaves GET /offers and the orchestrator's queue, but its row, score, verdict
+and analysis stay. Until 2026-11-12 this script deleted the rows, and every
+verdict with them — verdicts that scoring/eval now uses as its ground
+truth. An archived offer that a later scraping run finds again becomes
+active again, with the score and verdict it had, instead of being inserted
+and scored a second time.
 
 Staleness is judged by jobs.last_seen_at (storage/db.py's upsert_job:
 refreshed to "now" every time an offer is encountered again in a scraping
@@ -17,11 +25,8 @@ subsequent scrape (i.e. is obviously still live) would look just as "old"
 as one that vanished the day after being scraped. last_seen_at solves both:
 it only ages for an offer that has genuinely stopped showing up.
 
-Deleting an offer also deletes its analysis (analyses.job_id is
-ON DELETE CASCADE, see storage/db.py).
-
 By explicit user decision (2026-08-20): this does NOT special-case
-user_verdict. An offer marked "interessante" is deleted exactly like any
+user_verdict. An offer marked "interessante" is archived exactly like any
 other once it crosses the staleness threshold — no protection for triaged
 offers. If that turns out to be the wrong default in practice, it's a
 one-line change (skip rows where user_verdict is not null) rather than a
@@ -44,7 +49,7 @@ import argparse
 import logging
 from datetime import datetime, time, timedelta, timezone
 
-from storage.db import connect, init_db
+from storage.db import archive_jobs, connect, init_db
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -53,24 +58,25 @@ DEFAULT_MAX_AGE_DAYS = 30
 
 
 def find_stale_offers(conn, cutoff: datetime) -> list[dict]:
-    """Offers last seen before cutoff. A NULL last_seen_at (rows inherited
-    from SQLite, see storage/db.py) never compares as older: those rows are
-    kept, as they were before the migration."""
+    """Active offers last seen before cutoff. A NULL last_seen_at (rows
+    inherited from SQLite, see storage/db.py) never compares as older: those
+    rows are kept, as they were before the migration."""
     rows = conn.execute(
-        "SELECT id, title, last_seen_at FROM jobs WHERE last_seen_at < %s ORDER BY id", (cutoff,)
+        "SELECT id, title, last_seen_at FROM jobs WHERE last_seen_at < %s AND archived_at IS NULL ORDER BY id",
+        (cutoff,),
     ).fetchall()
     return [{"id": r[0], "title": r[1], "last_seen_at": r[2].date().isoformat()} for r in rows]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Delete job offers not seen in any scraping run for a threshold number of days"
+        description="Archive job offers not seen in any scraping run for a threshold number of days"
     )
     parser.add_argument(
         "--days", type=int, default=DEFAULT_MAX_AGE_DAYS,
-        help=f"Days since last_seen_at before an offer is deleted (default: {DEFAULT_MAX_AGE_DAYS})",
+        help=f"Days since last_seen_at before an offer is archived (default: {DEFAULT_MAX_AGE_DAYS})",
     )
-    parser.add_argument("--dry-run", action="store_true", help="List what would be deleted without deleting anything")
+    parser.add_argument("--dry-run", action="store_true", help="List what would be archived without archiving anything")
     args = parser.parse_args()
 
     init_db()
@@ -83,7 +89,7 @@ def main() -> None:
         stale = find_stale_offers(conn, cutoff)
         if not stale:
             logger.info(
-                "Aucune offre non revue depuis %s (seuil: %d jours) — rien à supprimer.",
+                "Aucune offre non revue depuis %s (seuil: %d jours) — rien à archiver.",
                 cutoff.date().isoformat(), args.days,
             )
             return
@@ -96,13 +102,12 @@ def main() -> None:
             logger.info("  - #%s %r (dernière fois vue: %s)", offer["id"], offer["title"], offer["last_seen_at"])
 
         if args.dry_run:
-            logger.info("--dry-run : aucune suppression effectuée.")
+            logger.info("--dry-run : aucun archivage effectué.")
             return
 
-        # Their analyses go with them (analyses.job_id is ON DELETE CASCADE).
-        conn.execute("DELETE FROM jobs WHERE id = ANY(%s)", ([offer["id"] for offer in stale],))
+        archive_jobs(conn, [offer["id"] for offer in stale])
 
-    logger.info("Supprimé : %d offre(s) et leurs analyses.", len(stale))
+    logger.info("Archivé : %d offre(s), conservées en base avec leur score, leur verdict et leur analyse.", len(stale))
 
 
 if __name__ == "__main__":

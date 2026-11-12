@@ -56,7 +56,12 @@ def load_new_offers(include_missing_scores: bool = False, limit: int | None = No
         # stops on its time budget (session 19) it scored 40 queued offers
         # that the next batch then scored again, fully.
         where = "score IS NULL AND status != 'nouveau'"
-    sql = f"SELECT id, title, location, description, company, url FROM jobs WHERE {where} ORDER BY id"
+    # Archived offers (storage/cleanup.py) are no longer listed anywhere:
+    # no LLM call is spent on them.
+    sql = (
+        "SELECT id, title, location, description, company, url FROM jobs "
+        f"WHERE {where} AND archived_at IS NULL ORDER BY id"
+    )
     with connect() as conn:
         rows = conn.execute(sql).fetchall()
     offers = [
@@ -153,7 +158,7 @@ def main() -> None:
 
     if args.offer_id is None and not args.missing_scores:
         with connect() as conn:
-            remaining = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'nouveau'").fetchone()[0]
+            remaining = conn.execute("SELECT COUNT(*) FROM jobs WHERE status = 'nouveau' AND archived_at IS NULL").fetchone()[0]
         print(f"REMAINING={remaining}")
 
 

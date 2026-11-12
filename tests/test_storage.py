@@ -20,7 +20,8 @@ import psycopg
 from db_fixture import temp_database
 from storage.cleanup import find_stale_offers
 from storage.db import (
-    Job, connect, mark_seen, save_analysis, set_job_status, set_scoring_summary, set_user_verdict, upsert_job,
+    Job, archive_jobs, connect, mark_seen, refresh_job, save_analysis, set_job_status, set_scoring_summary,
+    set_user_verdict, upsert_job,
 )
 from storage.migrate_from_sqlite import import_offers, read_sqlite
 
@@ -106,6 +107,35 @@ def cleanup_cases() -> int:
                  [(o["title"], o["last_seen_at"]) for o in stale], [("vieille", "2026-08-01")])
 
 
+def archive_cases() -> int:
+    failures = 0
+    cutoff = datetime(2026, 9, 21, tzinfo=timezone.utc)
+    with temp_database() as dsn, connect(dsn) as conn:
+        upsert_job(conn, _job())
+        job_id = conn.execute("SELECT id FROM jobs").fetchone()[0]
+        set_user_verdict(conn, job_id, "interessante")
+        _analysis(conn, job_id, "v1")
+        conn.execute("UPDATE jobs SET last_seen_at = %s", (OLD,))
+
+        archive_jobs(conn, [o["id"] for o in find_stale_offers(conn, cutoff)])
+        row = conn.execute("SELECT archived_at IS NOT NULL, user_verdict, (SELECT count(*) FROM analyses) FROM jobs").fetchone()
+        failures += check("archivage : offre, verdict et analyse conservés", row, (True, "interessante", 1))
+        failures += check("archivage : une offre archivée n'est plus proposée au nettoyage", find_stale_offers(conn, cutoff), [])
+
+        inserted = upsert_job(conn, _job(description="Texte v2"))
+        row = conn.execute("SELECT archived_at IS NULL, user_verdict, description FROM jobs").fetchone()
+        failures += check("offre archivée revue par la collecte : réactivée avec son verdict, pas réinsérée",
+                          (inserted, row), (False, (True, "interessante", "Texte v2")))
+
+        active = []
+        for sighting in (lambda: mark_seen(conn, [job_id]), lambda: refresh_job(conn, job_id, _job(source_id="uuid-9"))):
+            archive_jobs(conn, [job_id])
+            sighting()
+            active.append(conn.execute("SELECT archived_at IS NULL FROM jobs").fetchone()[0])
+        failures += check("mark_seen et refresh_job réactivent aussi une offre archivée", active, [True, True])
+    return failures
+
+
 def migration_cases() -> int:
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -152,8 +182,8 @@ def migration_cases() -> int:
 
 
 def main() -> None:
-    failures = upsert_cases() + analysis_cases() + cleanup_cases() + migration_cases()
-    total = 4 + 3 + 1 + 4
+    failures = upsert_cases() + analysis_cases() + cleanup_cases() + archive_cases() + migration_cases()
+    total = 4 + 3 + 1 + 4 + 4
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)
