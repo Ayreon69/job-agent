@@ -14,6 +14,14 @@ let dedup = prefs.get("dedup", false); // per-viewer preference, not a filter re
 let cursor = -1; // keyboard-selected row index
 let animateNext = true;
 let visible = [];
+// The list holds every matching offer (search, counts, keyboard and drawer
+// navigation all work on `visible`), but only the first `shown` are put in
+// the page: 900 rows were ~36 000 DOM nodes, rebuilt on every keystroke of
+// the search box. The rest comes PAGE at a time, when the reader scrolls
+// near the end, asks for more, or moves the keyboard cursor past it.
+const PAGE = 60;
+let shown = PAGE;
+let moreWatcher = null;
 
 const SORTS = {
   score: { label: "Score", fn: (a, b) => (b.score ?? -1) - (a.score ?? -1) || b.id - a.id },
@@ -83,7 +91,14 @@ export function mount(el, context) {
     renderList();
   });
 
+  // Scrolling within 600px of the "more" button loads the next page; the
+  // button itself stays for keyboards and browsers without the observer.
+  if ("IntersectionObserver" in window) {
+    moreWatcher = new IntersectionObserver((entries) => entries.some((en) => en.isIntersecting) && showMore(), { rootMargin: "600px 0px" });
+  }
+
   $("#of-rows", root).addEventListener("click", async (e) => {
+    if (e.target.closest("[data-more]")) return showMore({ focus: true });
     const row = e.target.closest(".row");
     if (!row) return;
     const id = Number(row.dataset.id);
@@ -206,7 +221,29 @@ function collapseTwins(list) {
   return list.filter((o) => keep.has(o.id));
 }
 
-function renderList() {
+// How many offers are in the page, out of how many, and the way to get more.
+function moreHtml() {
+  const rest = visible.length - shown;
+  if (rest <= 0) return "";
+  return `
+    <li class="rows__more">
+      <span>${shown} sur ${visible.length}</span>
+      <button type="button" class="btn btn--ghost" data-more>Afficher ${rest > PAGE ? `${PAGE} offres de plus` : rest > 1 ? `les ${rest} dernières` : "la dernière"}</button>
+    </li>`;
+}
+
+function showMore({ focus = false } = {}) {
+  if (shown >= visible.length) return;
+  shown += PAGE;
+  renderList({ keep: true });
+  if (focus) $("[data-more]", root)?.focus({ preventScroll: true });
+}
+
+// keep: same list as before (a verdict changed, more rows asked for) — the
+// number of rows in the page stays; any other call is a new list (filter,
+// sort, search) and starts again from the first page.
+function renderList({ keep = false } = {}) {
+  if (!keep) shown = PAGE;
   const base = store.offers.filter((o) => matches(o, true));
   renderSegments(base);
   visible = base.filter((o) => matches(o)).sort(SORTS[f.sort].fn);
@@ -219,6 +256,7 @@ function renderList() {
   $("#of-active-n", root).textContent = nActive;
 
   const list = $("#of-rows", root);
+  moreWatcher?.disconnect();
   if (!visible.length) {
     list.innerHTML = `
       <li class="empty-state">
@@ -229,11 +267,14 @@ function renderList() {
     return;
   }
   if (cursor >= visible.length) cursor = visible.length - 1;
-  list.innerHTML = visible.map(rowHtml).join("");
+  if (cursor >= shown) shown = cursor + 1;
+  list.innerHTML = visible.slice(0, shown).map(rowHtml).join("") + moreHtml();
   // Staggered entrance only when arriving on the page — not on every
   // keystroke of the search box, where it reads as flicker.
   if (!animateNext) list.classList.add("no-anim");
   animateNext = false;
+  const more = $("[data-more]", list);
+  if (more) moreWatcher?.observe(more);
 }
 
 export function enter(params = {}) {
@@ -261,13 +302,17 @@ export function onStoreChange(change) {
       const i = visible.findIndex((x) => x.id === change.id);
       row.outerHTML = rowHtml(o, i);
       renderSegments(store.offers.filter((x) => matches(x, true)));
-    } else renderList();
+    } else renderList({ keep: true });
   } else render();
 }
 
 function moveCursor(delta) {
   if (!visible.length) return;
   cursor = Math.max(0, Math.min(visible.length - 1, cursor + delta));
+  if (cursor >= shown) {
+    shown = cursor + PAGE;
+    renderList({ keep: true });
+  }
   $$(".row", root).forEach((r, i) => r.classList.toggle("is-cursor", i === cursor));
   const row = $$(".row", root)[cursor];
   row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
