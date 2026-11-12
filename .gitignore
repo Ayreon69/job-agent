@@ -44,3 +44,6 @@ scoring/profile/
 # Sorties locales de scoring/eval (titres d’offres, verdicts personnels)
 eval_report*.md
 replay*.jsonl
+
+# Postgres embarqué des tests (tests/db_fixture.py)
+.pgtest/

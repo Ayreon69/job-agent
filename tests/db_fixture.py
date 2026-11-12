@@ -2,6 +2,10 @@
 
 Server: TEST_DATABASE_URL if set, otherwise a local embedded Postgres
 started by pgserver (`pip install pgserver`, dev only — no Docker needed).
+Its data lives in .pgtest/ at the repo root (gitignored), not in the
+system temp folder: Windows clears old files there, which left a cluster
+without its PG_VERSION and config files and every database test failing at
+initdb (2026-11-12).
 Each temp_database() creates its own schema, points the connection's
 search_path at it and drops it afterwards: even pointed at a real database,
 a test never reads or writes the tables of the public schema.
@@ -10,7 +14,6 @@ a test never reads or writes the tables of the public schema.
 from __future__ import annotations
 
 import os
-import tempfile
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -34,7 +37,7 @@ def _server_url() -> str:
             import pgserver
         except ImportError:
             raise SystemExit("Tests base de données : définir TEST_DATABASE_URL ou installer pgserver (pip install pgserver).")
-        _server = pgserver.get_server(Path(tempfile.gettempdir()) / "job-agent-pgtest", cleanup_mode="stop")
+        _server = pgserver.get_server(Path(__file__).resolve().parent.parent / ".pgtest", cleanup_mode="stop")
     return _server.get_uri()
 
 
