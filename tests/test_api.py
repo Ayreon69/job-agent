@@ -15,7 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from db_fixture import temp_database
-from storage.db import Job, connect, save_analysis, upsert_job
+from storage import db
+from storage.db import Job, archive_jobs, connect, save_analysis, upsert_job
 
 TOKEN = "jeton-de-test"
 OWNER = {"Authorization": f"Bearer {TOKEN}"}
@@ -74,6 +75,18 @@ def main() -> None:
             with connect(dsn) as conn:
                 stored = conn.execute("SELECT user_verdict FROM jobs WHERE id = %s", (job_id,)).fetchone()[0]
             failures += check("verdict enregistré en base", stored, "interessante")
+
+            # The verdict is the owner's: a visitor never reads it.
+            public_list = client.get("/offers")
+            failures += check("liste publique : verdict masqué, réponse marquée Vary: Authorization",
+                              (public_list.json()[0]["user_verdict"], public_list.headers.get("vary")), (None, "Authorization"))
+            failures += check("détail public : verdict masqué", client.get(f"/offers/{job_id}").json()["user_verdict"], None)
+            owned_list = client.get("/offers", headers=OWNER)
+            failures += check("liste propriétaire : verdict visible, jamais en cache partagé",
+                              (owned_list.json()[0]["user_verdict"], owned_list.headers.get("cache-control")),
+                              ("interessante", "private, no-store"))
+            failures += check("détail propriétaire : verdict visible",
+                              client.get(f"/offers/{job_id}", headers=OWNER).json()["user_verdict"], "interessante")
             failures += check("verdict invalide : 422",
                               client.post(f"/offers/{job_id}/verdict", json={"verdict": "bof"}, headers=OWNER).status_code, 422)
             failures += check("verdict sur une offre inconnue : 404",
@@ -85,11 +98,25 @@ def main() -> None:
 
             failures += check("santé : base accessible", client.get("/health").json()["checks"]["database_accessible"], True)
 
+            failures += check("compression : une réponse de plus de 1 Ko part en gzip",
+                              client.get("/static/app.css").headers.get("content-encoding"), "gzip")
+            # Every request above went through the pool opened by the app's
+            # lifespan: one connection made, then reused.
+            failures += check("pool : une seule connexion ouverte pour toutes les requêtes",
+                              db._pool.get_stats().get("connections_num"), 1)
+
+            with connect(dsn) as conn:
+                archive_jobs(conn, [job_id])
+            failures += check("offre archivée : absente de la liste, détail toujours servi",
+                              (client.get("/offers").json(), client.get(f"/offers/{job_id}").status_code), ([], 200))
+
             os.environ["OWNER_TOKEN"] = ""
             failures += check("aucun OWNER_TOKEN configuré : personne n'est propriétaire",
                               client.post(f"/offers/{job_id}/verdict", json=verdict, headers={"Authorization": "Bearer "}).status_code, 401)
 
-    total = 16
+    failures += check("pool fermé à l'arrêt de l'application", db._pool, None)
+
+    total = 24
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)

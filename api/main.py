@@ -22,9 +22,10 @@ top of this file.
 Owner access (session 20): the database is now shared and persistent, so
 writes and personal content need a gate. OWNER_TOKEN is a secret the owner
 pastes once into the dashboard, which then sends it as
-"Authorization: Bearer <token>". With it: record verdicts, run /analyze,
-and see an offer's analysis (matches, gaps, written analysis, traces).
-Without it: offers, scores and counts — what the public demo always showed.
+"Authorization: Bearer <token>". With it: record and read verdicts, run
+/analyze, and see an offer's analysis (matches, gaps, written analysis,
+traces). Without it: offers, scores and counts. Verdicts were public until
+session 22: anyone could read which offers the owner had kept.
 No OWNER_TOKEN configured on the server means no owner at all.
 """
 
@@ -39,6 +40,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -53,7 +55,7 @@ from api.schemas import (
     VerdictRequest,
     VerdictResponse,
 )
-from storage.db import USER_VERDICTS, connect, parse_published_at, set_user_verdict
+from storage.db import USER_VERDICTS, close_pool, connect, open_pool, parse_published_at, set_user_verdict
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -65,13 +67,7 @@ if API_MODE not in VALID_API_MODES:
     API_MODE = "full"
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    if API_MODE == "readonly":
-        logger.info("API_MODE=readonly — modèle d'embeddings/ChromaDB non chargés (POST /analyze désactivé)")
-        yield
-        return
-
+def _load_embeddings() -> None:
     # Load the embedding model + ChromaDB client eagerly at startup rather
     # than lazily on the first /analyze request (session 6 follow-up): the
     # first construction of SentenceTransformerEmbeddingFunction pays ~12s of
@@ -85,7 +81,26 @@ async def lifespan(app: FastAPI):
     get_embedding_function()
     get_client()
     logger.info("Modèle d'embeddings chargé au démarrage en %.2fs", time.monotonic() - t0)
-    yield
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Connections to the database are reused from here on (storage/db.py's
+    # open_pool). Without DATABASE_URL the app still starts, as before:
+    # /health then reports the database as unreachable.
+    try:
+        open_pool()
+    except RuntimeError as exc:
+        logger.warning("Pool de connexions non ouvert : %s", exc)
+
+    try:
+        if API_MODE == "readonly":
+            logger.info("API_MODE=readonly — modèle d'embeddings/ChromaDB non chargés (POST /analyze désactivé)")
+        else:
+            _load_embeddings()
+        yield
+    finally:
+        close_pool()
 
 
 app = FastAPI(
@@ -97,6 +112,11 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+# GET /offers is ~510 KB of JSON for ~900 offers, and the dashboard's CSS/JS
+# another ~200 KB: all text, sent uncompressed until now. Responses under
+# 1 KB are left alone (compressing them saves nothing).
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -185,7 +205,7 @@ OFFER_COLUMNS = (
 )
 
 
-def _summary_fields(row: dict) -> dict:
+def _summary_fields(row: dict, owner: bool) -> dict:
     return {
         "id": row["id"], "title": row["title"], "location": row["location"], "company": row["company"],
         "url": row["url"], "status": row["status"], "score": row["score"],
@@ -193,7 +213,8 @@ def _summary_fields(row: dict) -> dict:
         "gaps_count": row["gaps_count"], "uncertain_count": row["uncertain_count"],
         "published_at": row["published_at"], "published_at_sortable": _published_at_sortable(row["published_at"]),
         "first_seen_at": _iso_utc(row["scraped_at"]), "last_seen_at": _iso_utc(row["last_seen_at"]),
-        "user_verdict": row["user_verdict"], "source": row["source"],
+        # The owner's own triage: never sent to a visitor.
+        "user_verdict": row["user_verdict"] if owner else None, "source": row["source"],
         "contract_type": row["contract_type"], "salary": row["salary"], "experience": row["experience"],
     }
 
@@ -256,20 +277,33 @@ def health(response: Response) -> HealthResponse:
     return HealthResponse(status="ok" if all_ok else "degraded", checks=checks)
 
 
+def _owner_cache_headers(response: Response, owner: bool) -> None:
+    """The same URL answers differently with the owner token: a shared
+    cache must key on it (Vary), and never keep the owner's version."""
+    response.headers["Vary"] = "Authorization"
+    if owner:
+        response.headers["Cache-Control"] = "private, no-store"
+
+
 @app.get("/offers", response_model=list[OfferSummary])
-def list_offers() -> list[OfferSummary]:
-    """Every offer, without description or analysis (see GET /offers/{id})."""
+def list_offers(response: Response, owner: bool = Depends(is_owner)) -> list[OfferSummary]:
+    """Every active offer, without description or analysis (see GET
+    /offers/{id}). user_verdict is filled for the owner only. Archived
+    offers (not seen by any scraping run for 30 days, storage/cleanup.py)
+    are left out."""
     with connect() as conn:
-        rows = _fetch_dicts(conn, f"SELECT {OFFER_COLUMNS} FROM jobs ORDER BY id")
-    return [OfferSummary(**_summary_fields(row)) for row in rows]
+        rows = _fetch_dicts(conn, f"SELECT {OFFER_COLUMNS} FROM jobs WHERE archived_at IS NULL ORDER BY id")
+    _owner_cache_headers(response, owner)
+    return [OfferSummary(**_summary_fields(row, owner)) for row in rows]
 
 
 @app.get("/offers/{offer_id}", response_model=OfferDetailResponse)
 def get_offer(offer_id: int, response: Response, owner: bool = Depends(is_owner)) -> OfferDetailResponse:
-    """One offer with its description. For the owner, also its analysis as
-    stored by the last pipeline run (matches, gaps, uncertain flags, written
-    analysis, the three traces) — null/empty if it hasn't been analyzed, or
-    was analyzed before analyses were stored in the database (session 20).
+    """One offer with its description. For the owner, also their verdict
+    and the analysis as stored by the last pipeline run (matches, gaps,
+    uncertain flags, written analysis, the three traces) — null/empty if it
+    hasn't been analyzed, or was analyzed before analyses were stored in the
+    database (session 20). An archived offer still answers here.
     404 if offer_id doesn't exist.
     """
     with connect() as conn:
@@ -286,12 +320,10 @@ def get_offer(offer_id: int, response: Response, owner: bool = Depends(is_owner)
             )
             analysis = found[0] if found else None
 
-    detail = {**_summary_fields(rows[0]), "description": rows[0]["description"]}
+    detail = {**_summary_fields(rows[0], owner), "description": rows[0]["description"]}
     if analysis:
         detail.update(analysis)
-    if owner:
-        # Personal content: never kept by a shared cache.
-        response.headers["Cache-Control"] = "private, no-store"
+    _owner_cache_headers(response, owner)
     return OfferDetailResponse(**detail)
 
 

@@ -125,6 +125,56 @@ def database_url() -> str:
     return url
 
 
+# prepare_threshold=None: no server-side prepared statements. They live on
+# one server connection, which a transaction-mode pooler (Neon's -pooler
+# endpoint) doesn't guarantee from one transaction to the next.
+_CONNECT_KWARGS = {"prepare_threshold": None, "connect_timeout": 15}
+
+# Connection pool, opened by the API only (open_pool, called from its
+# lifespan). Opening a connection to Neon costs a TCP + TLS + auth round
+# trip, measured at 260-350 ms per request before the pool; a pooled
+# connection is handed back in well under a millisecond. The batch scripts
+# (scraper, orchestrator, cleanup) keep opening their own: they make a
+# handful of connections minutes apart, where a pool would only hold idle
+# connections open.
+_pool = None
+
+
+def open_pool() -> None:
+    """Start reusing connections in this process: connect() then borrows
+    from the pool instead of opening a new connection each time.
+
+    min_size=0 and max_idle: no connection is kept open while nobody uses
+    the API, so the pool never keeps Neon's compute awake (it suspends after
+    5 minutes without activity, and bills the time it stays up).
+    check: a pooled connection is tested when borrowed; one that Neon closed
+    while suspended is replaced instead of failing the request.
+    """
+    global _pool
+    if _pool is not None:
+        return
+    # Imported here: only the API needs psycopg_pool installed.
+    from psycopg_pool import ConnectionPool
+
+    _pool = ConnectionPool(
+        database_url(),
+        kwargs=_CONNECT_KWARGS,
+        min_size=0,
+        max_size=4,
+        max_idle=120,
+        timeout=20,
+        check=ConnectionPool.check_connection,
+        open=True,
+    )
+
+
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
 @contextmanager
 def connect(dsn: str | None = None) -> Iterator[psycopg.Connection]:
     """One transaction: committed when the block exits normally, rolled back
@@ -132,11 +182,14 @@ def connect(dsn: str | None = None) -> Iterator[psycopg.Connection]:
     transaction held open across minutes of scraping is lost entirely if the
     connection drops.
 
-    prepare_threshold=None: no server-side prepared statements. They live on
-    one server connection, which a transaction-mode pooler (Neon's -pooler
-    endpoint) doesn't guarantee from one transaction to the next.
+    Borrows from the pool when one is open (the API) and no explicit dsn is
+    asked for; opens and closes its own connection otherwise.
     """
-    with psycopg.connect(dsn or database_url(), prepare_threshold=None, connect_timeout=15) as conn:
+    if dsn is None and _pool is not None:
+        with _pool.connection() as conn:
+            yield conn
+        return
+    with psycopg.connect(dsn or database_url(), **_CONNECT_KWARGS) as conn:
         yield conn
 
 
