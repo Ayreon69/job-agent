@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 
 from scoring.embeddings.index import get_noise_threshold, search_profile_with_scores
@@ -76,6 +77,9 @@ class DecisionTrace:
     geography_verdict: GeographyVerdict | None = None
     rag_queries: list[RagQueryLog] = field(default_factory=list)
     uncertain_flags: list[str] = field(default_factory=list)
+    # Matches the final LLM produced without profile evidence behind them
+    # (see _ground_matches) — kept in the trace for audit, not in the result.
+    dropped_matches: list[str] = field(default_factory=list)
 
     def log_rag(self, step: str, query: str, n_results: int, results, conclusion: str) -> None:
         entry = RagQueryLog(
@@ -134,6 +138,9 @@ def _validate_items(items: list, required_keys: set[str]) -> list[dict]:
     return valid
 
 
+GEOGRAPHY_RULES_SOURCE = "geography_rules.md"
+
+
 def _fetch_geography_tone_chunks(trace: DecisionTrace, zone: str, noise_threshold: float) -> list[str]:
     query = ZONE_TO_QUERY.get(zone)
     if query is None:
@@ -188,12 +195,24 @@ def _extract_requirements(offer_title: str, offer_description: str) -> dict:
     candidate skills — but it's still a judgment call the LLM can get wrong
     or be unable to make, hence "sector: null" is an explicit allowed value.
     """
+    # Neutre sur le métier (correctif session 21) : présenté comme extracteur
+    # d'offres « data/IA », le LLM renvoyait skills=[] sur une offre hors
+    # métier (infirmier·ère, comptable...), et le scoring continuait sans
+    # aucun extrait du profil — le LLM final inventait alors les matches.
+    # Les exigences d'un métier sans rapport doivent être extraites comme les
+    # autres : c'est leur absence de match dans le profil qui fait baisser le
+    # score, pas leur absence de la liste.
     system_prompt = (
-        "Tu extrais les exigences clés d'une offre d'emploi data/IA. Réponds en JSON "
+        "Tu extrais les exigences clés d'une offre d'emploi, quel que soit le métier. "
+        "Une offre hors data/IA (soins, comptabilité, électricité, vente...) a des "
+        "exigences comme les autres : diplômes, certifications, expériences métier, "
+        "outils — extrais-les telles quelles, ne renvoie jamais une liste vide si l'offre "
+        "décrit le poste. Réponds en JSON "
         f"strict avec les clés: skills (liste d'AU PLUS {MAX_SKILLS} objets), "
         "seniority (chaîne libre décrivant le niveau d'expérience demandé, ou null si "
         "non précisé), role_focus (\"ia_agents_llm\" si le poste est orienté "
-        "agents/LLM/RAG, \"data_classique\" sinon), sector (le secteur d'activité de "
+        "agents/LLM/RAG, \"data_classique\" si c'est un poste data/analyse/BI/ML, "
+        "\"hors_data\" si le cœur du métier n'est pas la donnée), sector (le secteur d'activité de "
         "l'entreprise ou de l'offre, en français, ou null si le texte ne permet vraiment "
         "pas de le déterminer). "
         f"Pour sector, choisis de préférence un libellé parmi: {', '.join(SECTOR_SUGGESTIONS)}. "
@@ -232,6 +251,72 @@ def _extract_requirements(offer_title: str, offer_description: str) -> dict:
     return result
 
 
+NO_REQUIREMENTS_FLAG = "exigences de l'offre"
+
+
+# Part minimale des mots significatifs d'un matched_chunk_summary qui doivent
+# figurer dans les chunks profil récupérés pour CETTE offre. Calibré en
+# session 21 sur les données réelles : 1 640 matches stockés (minimum 0,38,
+# 1er centile 0,61, médiane 0,91) contre les 6 matches inventés de l'offre
+# 6786 (0,08 à 0,47). À 0,5 : les 6 inventés écartés, 3 réels sur 1 640
+# aussi, eux-mêmes douteux (« Technicien ES avec expérience en
+# microtechnique »...). Marge étroite côté inventés (0,47) : calibré sur
+# peu d'exemples négatifs, à revoir quand le rapport d'évaluation en
+# signalera d'autres.
+MIN_GROUNDING_OVERLAP = 0.5
+
+_GROUNDING_STOPWORDS = {
+    "et", "de", "des", "du", "la", "le", "les", "un", "une", "en", "pour", "dans",
+    "avec", "sur", "au", "aux", "ou", "par", "est", "son", "ses", "via", "qui",
+    "que", "plus", "dont", "the", "and", "of", "to", "in", "for", "with",
+}
+_WORD_RE = re.compile(r"[a-zàâäéèêëïîôöùûüçœ0-9]+")
+
+
+def grounding_overlap(summary: str, evidence_text: str) -> float | None:
+    """Share of the summary's significant words (> 2 letters, not a stop
+    word) found in the evidence text, as substrings so that plural and
+    singular forms meet ("requête" in "requêtes"). None if the summary has
+    no significant word at all."""
+    words = [w for w in _WORD_RE.findall(summary.lower()) if len(w) > 2 and w not in _GROUNDING_STOPWORDS]
+    if not words:
+        return None
+    evidence = evidence_text.lower()
+    return sum(1 for w in words if w in evidence) / len(words)
+
+
+def _ground_matches(trace: DecisionTrace, matches: list[dict], evidence_chunks: list[str]) -> list[dict]:
+    """Keep only matches whose justification is written from the profile
+    chunks this loop actually retrieved (correctif session 21).
+
+    The final LLM is told not to invent, but nothing checked it: with no
+    chunk in its context, it filled matches with a made-up profile (offer
+    6786). A match is a claim about the candidate, so its
+    matched_chunk_summary must be backed by the retrieved text — at least
+    MIN_GROUNDING_OVERLAP of its significant words. The "skill" label is
+    deliberately not checked: it is the LLM's wording of the OFFER's
+    requirement, or of the profile's skill, both legitimately (a first
+    version compared labels and dropped 6 real matches on offer 6600).
+    Anything dropped is logged and kept in the trace, never silently lost.
+    """
+    evidence = "\n".join(evidence_chunks)
+    kept: list[dict] = []
+    for match in matches:
+        overlap = grounding_overlap(match["matched_chunk_summary"], evidence)
+        if overlap is not None and overlap >= MIN_GROUNDING_OVERLAP:
+            kept.append(match)
+            continue
+        trace.dropped_matches.append(match["skill"])
+        logger.warning(
+            "[offer %s] match %r écarté : justification non ancrée dans les chunks récupérés (recouvrement %s < %.2f)",
+            trace.offer_id,
+            match["skill"],
+            "nul" if overlap is None else f"{overlap:.2f}",
+            MIN_GROUNDING_OVERLAP,
+        )
+    return kept
+
+
 def _search_requirement(trace: DecisionTrace, label: str, atoms: list[str], noise_threshold: float) -> tuple[list[str], bool]:
     """search_profile on each atomic element of a (possibly composite) requirement.
 
@@ -263,7 +348,13 @@ def _search_requirement(trace: DecisionTrace, label: str, atoms: list[str], nois
             "requirement_atom", f"[{label}] {atom}", 3, results,
             f"best_distance={best_distance:.4f}, match retenu",
         )
-        matched_chunks.extend(chunk.text for chunk, _dist in results)
+        # A tone rule is not evidence of a skill: the top 3 for "comptabilité"
+        # once included the Swiss relocation rule, and the LLM backed a
+        # match with it (offer 5895, session 21). Tone chunks reach the final
+        # prompt through their own step.
+        matched_chunks.extend(
+            chunk.text for chunk, _dist in results if chunk.source_file != GEOGRAPHY_RULES_SOURCE
+        )
 
     if any_uncertain:
         trace.flag_uncertain(label)
@@ -301,6 +392,10 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
     role_focus = requirements.get("role_focus")
     sector = requirements.get("sector")
     logger.info("[offer %s] extracted requirements: %s", offer_id, requirements)
+    if not skills:
+        # Même avec le prompt neutre, une description vide ou illisible peut
+        # ne rien donner : on le dit, et le contexte final le dit aussi.
+        trace.flag_uncertain(NO_REQUIREMENTS_FLAG)
 
     # 5. Une recherche RAG séparée par élément atomique de chaque exigence
     #    (le libellé composite ne sert qu'à l'affichage, voir _search_requirement).
@@ -320,6 +415,9 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         "non présente dans le contexte. Si une compétence de l'offre n'a aucun match dans "
         "le profil, elle doit apparaître UNIQUEMENT comme un gap honnête, jamais aussi comme "
         "un match — une compétence ne peut pas être listée à la fois dans matches et dans gaps. "
+        "Un match n'est possible QUE pour une compétence listée ci-dessous avec des chunks "
+        "profil ; matched_chunk_summary reprend ce que disent ces chunks, avec leurs mots, "
+        "rien d'autre. Sans chunk profil, pas de match. "
         "Réponds en JSON strict avec les clés: score (entier 0-100), matches (liste "
         "d'objets avec EXACTEMENT les clés \"skill\" et \"matched_chunk_summary\", chaînes de "
         "caractères non vides), gaps (liste d'objets avec EXACTEMENT les clés \"skill\" et "
@@ -352,6 +450,13 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
                 context_parts.append(f"Compétence '{skill}' — AUCUN match fiable dans le profil (gap potentiel).")
         else:
             context_parts.append(f"Compétence '{skill}' — chunks profil trouvés:\n" + "\n---\n".join(chunks))
+    if not requirement_context:
+        context_parts.append(
+            "AUCUNE exigence n'a pu être extraite de l'offre : aucun extrait du profil du "
+            "candidat n'est disponible. matches doit être une liste vide ; le score ne peut "
+            "s'appuyer que sur l'adéquation visible entre l'intitulé/la description et un "
+            "profil data/IA, sans rien supposer du parcours du candidat."
+        )
 
     context_parts.append(f"Description complète de l'offre:\n{(description or '')[:3000]}")
 
@@ -367,6 +472,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
     # acquis ce qui est signalé ailleurs comme manquant).
     gap_skills = {g["skill"] for g in gaps}
     matches = [m for m in matches if m["skill"] not in gap_skills]
+    matches = _ground_matches(trace, matches, [chunk for chunks in requirement_context.values() for chunk in chunks])
 
     result = ScoringResult(
         offer_id=offer_id,
@@ -411,6 +517,7 @@ def trace_to_json(trace: DecisionTrace) -> str:
                 for q in trace.rag_queries
             ],
             "uncertain_flags": trace.uncertain_flags,
+            "dropped_matches": trace.dropped_matches,
         },
         ensure_ascii=False,
         indent=2,
