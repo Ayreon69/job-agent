@@ -73,7 +73,8 @@ python -m orchestrator.run           # scoring et analyse des nouvelles offres
 Tests : `python tests/test_storage.py`, `python tests/test_api.py`,
 `python tests/test_jobup_dedup.py`, `python tests/test_cross_source.py`,
 `python tests/test_geography.py`, `python tests/test_jobup_parsing.py`,
-`python tests/test_linkedin_parsing.py`, `python tests/test_llm_retry.py`.
+`python tests/test_linkedin_parsing.py`, `python tests/test_llm_retry.py`,
+`python tests/test_eval_metrics.py`, `python tests/test_scoring_grounding.py`.
 Ceux qui ont besoin d'une base créent un schéma Postgres jetable, sur
 `TEST_DATABASE_URL` ou sur un Postgres embarqué (`pip install pgserver`).
 `tests/test_generation.py` appelle le vrai Mistral.

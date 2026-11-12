@@ -15,6 +15,8 @@ Suivi de session à session. Voir CLAUDE.md pour le contexte projet complet.
 Après le plan initial : dashboard (sessions 9, 12, 17), jobup.ch (11), LinkedIn
 (19), passage de SQLite à Postgres hébergé (20). Prochaine étape : héberger le
 dashboard sur Vercel (démarrage lent de Render, voir session 20).
+Session 21 : évaluation du scoring contre les verdicts (`scoring/eval/`),
+correction des matches inventés sur les offres hors métier.
 
 ## Session 1 (2026-07-10) — Scraper Hellowork + SQLite
 
@@ -3069,3 +3071,138 @@ les offres déjà passées par le pipeline (`score IS NULL AND status !=
   servie au propriétaire, pas encore rendue.
 - `tests/test_generation.py` échoue toujours (`No offer with id=7`) : il lit
   des offres réelles supprimées depuis par le nettoyage.
+
+## Session 21 (2026-11-11) : évaluation du scoring contre les verdicts
+
+**Contexte :** première brique d'une boucle d'amélioration. L'idée d'un agent
+qui « s'auto-améliore chaque semaine » n'a de sens que si chaque
+changement de prompt, de seuil ou de modèle est mesuré contre une vérité
+de référence humaine. Sans ça, l'agent dérive selon sa propre opinion.
+
+**Livré :**
+- `scoring/eval/metrics.py` (fonctions pures) : AUC stricte et large
+  (Mann-Whitney par les rangs, égalités à 1/2), IC bootstrap stratifié à
+  95 % avec graine fixe, table de seuils (précision/rappel), couverture des
+  verdicts par tranche de score, désaccords limités aux paires mal
+  ordonnées, rendu markdown du rapport.
+- `scoring/eval/run.py` : `python -m scoring.eval.run [--out ...]`, lit
+  Postgres en lecture seule.
+- `tests/test_eval_metrics.py` : 10/10.
+
+**Constat sur la base réelle (2026-11-11) :** 931 offres notées, **2
+verdicts** (les deux « intéressante », scores 88 et 92), 4 offres sans
+score. Le rapport tourne mais n'est pas concluant : AUC non définie (aucun
+« pas intéressante »), aucune offre jugée sous 80.
+
+**Deux biais à corriger avant que les verdicts servent de vérité de référence :**
+1. *Biais de sélection* : la vue « Trier » (`api/static/js/views/trier.js`)
+   présente les offres par score décroissant. Les verdicts n'existeront
+   donc qu'en haut du classement, et une offre intéressante notée 45 ne
+   sera jamais vue : impossible de mesurer les ratés de l'agent.
+2. *Ancrage* : le score est visible pendant le tri. Un verdict donné en
+   voyant « 88 » est contaminé par ce qu'on cherche à évaluer.
+
+**Prochaine étape proposée :** un mode « tri d'évaluation » dans le
+dashboard, avec un échantillon stratifié par tranche de score (environ 60
+offres, toutes tranches) et le score masqué pendant le tri. Ensuite, quand
+il y aura des données : rejouer le scoring sur les offres jugées pour
+comparer deux versions de prompt (avant/après), puis lancer le rapport
+chaque semaine en CI.
+
+**Résultats après tri (même jour, 569 verdicts : Lyon et Suisse romande, UAE mis de côté) :**
+- AUC stricte **0,88** (IC 95 % 0,85–0,90). Suisse romande 0,89 (98 int. /
+  316 rej.), Rhône-Alpes 0,82 (0,73–0,89, 91 / 50). Couverture de 55 à 72 %
+  dans chaque tranche : le biais de sélection redouté ne s'est pas produit.
+  Le score était visible pendant le tri (ancrage possible, non mesurable).
+- Seuils : ≥ 80 précision 78 % mais rappel 35 % ; ≥ 70 précision 62 %,
+  rappel 87 %. Lire seulement le haut du classement fait rater les deux tiers.
+- Ajout au rapport : AUC par zone (`auc_by_zone`), 11/11 tests.
+
+**Bug d'honnêteté trouvé (corrigé, voir plus bas) :** `_extract_requirements`
+(`scoring/agent.py`) se présente comme extracteur d'offres « data/IA ». Sur
+une offre hors métier, le LLM renvoie `skills: []`, aucune recherche RAG
+d'exigence n'a lieu, et le LLM final note l'offre sans aucun extrait du
+profil : il invente alors les correspondances. Exemple #6786 (infirmier·ère,
+score 85) : « diplôme validé par la Croix-Rouge suisse », « 3 ans en
+pédopsychiatrie », zéro signal d'incertitude. Reproduit en direct. 37
+analyses sur 388 (9,5 %) concernées depuis le 2026-10-22, 34 venant de jobup,
+toutes jugées « pas intéressante » ou non triées, scores de 55 à 85.
+
+**Autres familles de désaccords :**
+- Rejetées mais bien notées : stages, mémoires de master, « career start »
+  (niveau non pénalisé) ; postes de recherche ou lead très seniors à 6-7
+  écarts encore notés 78 ; métiers voisins non voulus (contrôle de gestion,
+  audit, BA finance).
+- Intéressantes mais mal notées (55–68) : surtout des ESN lyonnaises
+  (Amiltone, Klanik, Celad, DataCorp, SQLI, Niji) aux descriptions courtes et
+  génériques (~900 caractères), donc beaucoup de signaux d'incertitude.
+- Granularité : 23 valeurs de score distinctes, 78 à lui seul = 211 offres
+  (23 %). Le LLM se pose sur quelques valeurs repères : beaucoup d'égalités,
+  seuils grossiers.
+
+
+### Correctif (2026-11-12) : matches inventés
+
+**Trois garde-fous dans `scoring/agent.py` :**
+1. *Extraction neutre.* Le prompt d'extraction ne se présente plus comme
+   « data/IA » et `role_focus` accepte `hors_data`. Sur l'offre 6786
+   (infirmier·ère), l'extraction renvoie maintenant de vraies exigences. Si
+   elle reste vide, l'offre reçoit le drapeau `exigences de l'offre` et le
+   prompt final impose `matches` vide.
+2. *Ancrage par le contenu* (`_ground_matches`). Un match n'est gardé que si
+   au moins 50 % des mots significatifs de son `matched_chunk_summary` sont
+   dans les chunks profil récupérés. Les autres sont écartés et listés dans
+   `trace.dropped_matches`. Seuil calibré : 1 640 matches stockés (1er
+   centile 0,61) contre les 6 matches inventés de 6786 (max 0,47). À 0,5,
+   3 vrais matches sur 1 640 sont écartés, et ils sont eux-mêmes douteux.
+   *Première version rejetée :* comparer le libellé `skill` aux exigences
+   écartait 6 matches légitimes sur 6600, nommés avec les mots du profil.
+3. *Règles de ton exclues des preuves.* Les chunks de `geography_rules.md`
+   ne comptent plus pour une exigence. La règle de relocalisation suisse
+   avait servi de preuve à « comptabilité » (5895, 65 → 45). Le même cas
+   touchait 5805 (UAE, « mobilité internationale » adossé à la règle de ton)
+   et 6059, et n'apparaît plus en base.
+
+**Rejeu sans écriture** (`python -m scoring.eval.replay`) : compare, sur
+les mêmes offres, le score stocké et le score du code actuel. 20 + 20
+offres jugées ordinaires (tirage graine 0, hors offres touchées par le bug),
+37 rejouées : AUC 0,947 → 0,958, écart moyen −0,6 (absolu 3,3), aucun match
+écarté. Les offres normales ne régressent pas.
+
+**Les 37 offres touchées, renotées en base :** 37/37 en `analyse`, 16 à 46
+recherches d'exigences chacune (0 avant), écart moyen −26. Exemples :
+6786 infirmier·ère 85 → 25, 5623 infirmier·ère clinicien·ne 65 → 5, 6354
+études électricité 78 → 25. Restent autour de 65 : des postes de contrôle de
+gestion et de finance (métier voisin, appuyé sur de vrais chunks comme
+l'automatisation des commissions chez ECA), cohérent avec la famille
+« métiers voisins » des désaccords.
+
+**Éval globale après correctif :** AUC stricte 0,88 → **0,89** (IC
+0,86–0,91), Suisse romande 0,89 → 0,90, Rhône-Alpes 0,82 inchangée. Score
+moyen des « pas intéressante » 52,7. Statuts : 883 `analyse`, 52 `echec`
+(antérieurs, non traités).
+
+**Limite de débit Mistral, découverte en route :** le tier gratuit est à
+**2 requêtes/minute** (`x-ratelimit-limit-req-minute: 2`). Le retry de
+`scoring/llm.py` attendait 2 + 4 + 8 s, ce qui ne pouvait pas suffire. Il
+attend maintenant 61 s quand `x-ratelimit-remaining-req-minute` vaut 0
+(`MINUTE_WINDOW_WAIT_SECONDS`, test dans `test_llm_retry.py`, 5/5). Erreur
+de méthode de ma part : un premier renotage lancé en parallèle du rejeu a
+passé les 37 offres en `echec`. Conséquence pour la CI : à 2 req/min, le
+batch quotidien de 55 min fait au plus 110 appels, soit ~35 offres (2
+appels de scoring + 1 de génération chacune). Les 19 `echec` du 2026-11-10
+étaient des 429 : le nouveau retry devrait les absorber, au prix du temps.
+
+**Tests :** `test_scoring_grounding.py` 6/6, `test_eval_metrics.py` 11/11,
+`test_llm_retry.py` 5/5.
+
+**Pistes suivantes, par gain attendu :**
+- Niveau et contrat : stages, mémoires, « career start » et postes très
+  seniors encore notés 88.
+- Métiers voisins non voulus (contrôle de gestion, audit) : signal à ajouter
+  dans `constraints.md` plutôt que dans le prompt.
+- ESN lyonnaises aux descriptions courtes, sous-notées (55–65).
+- Granularité du score (78 = 23 % des offres).
+- Seuil de bruit RAG permissif : les 3 chunks d'une recherche sont gardés
+  dès que le meilleur passe le seuil, même s'ils sont loin.
+- Relancer les 52 offres en `echec`.

@@ -412,7 +412,11 @@ pour la spec formelle et `tests/test_geography.py` pour les 17 cas testés.
 du wheel PyPI `mistralai` (import top-level cassé, fallback vers le chemin
 interne `mistralai.client.sdk.Mistral`), et un retry à backoff exponentiel
 (2s/4s/8s, 3 tentatives) ciblé strictement sur les erreurs HTTP 429 — toute
-autre erreur (401, JSON malformé) remonte immédiatement sans retry inutile.
+autre erreur (401, JSON malformé) remonte immédiatement sans retry inutile. Quand la
+réponse 429 porte `x-ratelimit-remaining-req-minute: 0` (quota de la minute
+épuisé), l'attente passe à 61 s : depuis novembre 2026 le tier gratuit est
+à 2 requêtes par minute (`x-ratelimit-limit-req-minute: 2`), et 2+4+8 s
+d'attente échouaient toutes (19 offres en `echec` dans le batch du 10/11).
 
 **`scoring/agent.py`** — la boucle de décision principale
 (`score_offer`) :
@@ -458,6 +462,72 @@ hors du schéma strict attendu (`{"skill": ..., "matched_chunk_summary":
 supprimé plutôt que gardé tel quel. Une compétence ne peut jamais
 apparaître à la fois en `matches` et en `gaps` — en cas de contradiction,
 le gap l'emporte (posture prudente, cohérente avec la règle d'honnêteté).
+
+**Ancrage des matches (session 21).** Un match est une affirmation sur le
+candidat : il doit pointer vers une preuve que la boucle a réellement
+récupérée. `_ground_matches` ne garde un match que si au moins
+`MIN_GROUNDING_OVERLAP` (0,5) des mots significatifs de son
+`matched_chunk_summary` figurent dans les chunks profil récupérés pour
+cette offre (`grounding_overlap`) ; les autres sont écartés, journalisés et
+listés dans la trace (`dropped_matches`). Seuil calibré sur les données :
+1 640 matches stockés (1er centile 0,61, médiane 0,91) contre les 6 matches
+inventés de l'offre 6786 (0,08 à 0,47) ; à 0,5, 3 matches réels sur 1 640
+sont écartés, eux-mêmes douteux. Le libellé `skill` n'est pas comparé : une
+première version le faisait et a écarté 6 vrais matches sur l'offre 6600,
+nommés avec les mots du profil plutôt que ceux de l'offre.
+L'extraction des exigences est neutre sur le métier (`role_focus` accepte
+`hors_data`) : présentée comme extracteur d'offres « data/IA », elle
+renvoyait une liste vide sur les offres hors métier, et le LLM final notait
+alors sans aucun chunk du profil en inventant les matches (offre 6786,
+infirmier·ère, notée 85 avec un diplôme d'infirmier fictif). Si l'extraction
+reste vide, `flag_uncertain("exigences de l'offre")` et le contexte final
+impose `matches` vide.
+Les chunks de `geography_rules.md` (`GEOGRAPHY_RULES_SOURCE`) ne comptent
+jamais comme preuve d'une exigence, même s'ils remontent dans le top 3
+d'une recherche : une règle de ton n'est pas une compétence. Sans ce
+filtre, la règle de relocalisation suisse a servi de preuve à un match
+« comptabilité » (offre 5895). Les règles de ton arrivent au prompt final
+par leur propre étape.
+
+### 5.2bis `scoring/eval/` — évaluation du scoring contre les verdicts
+
+`python -m scoring.eval.run [--out rapport.md] [--top-k 10]` compare les
+scores stockés aux verdicts du dashboard (`jobs.user_verdict`) et affiche
+un rapport markdown. Lecture seule : rien n'est re-scoré, aucun verdict
+n'est touché. La vérité de référence est toujours un jugement humain : un
+agent évalué contre sa propre opinion ne peut que se donner raison.
+
+- **AUC stricte** (intéressante contre pas intéressante) : probabilité
+  qu'une offre jugée intéressante ait un score plus haut qu'une offre
+  rejetée, égalités comptées pour moitié. C'est la statistique U de
+  Mann-Whitney divisée par `n_pos × n_neg`, calculée par les rangs. Pas de
+  seuil à choisir, insensible à la proportion de positifs. `peut_etre` est
+  exclu (l'AUC « large » le compte comme positif, pour comparaison).
+- **Intervalle bootstrap à 95 %** (percentile, 2 000 rééchantillonnages
+  stratifiés par classe, graine fixe) : avec quelques dizaines de verdicts,
+  l'estimation ponctuelle ne dit presque rien seule. Rapport « non
+  concluant » sous 10 verdicts par classe.
+- **Seuils** (60, 70, 80) : précision (parmi les offres jugées au-dessus du
+  seuil) et rappel (part des offres intéressantes gardées).
+- **Couverture par tranche de score** : la file « Trier » du dashboard est
+  triée par score décroissant, donc les verdicts s'accumulent en haut. Une
+  tranche sans verdict est une tranche où les ratés de l'agent (offre
+  intéressante mal notée) sont invisibles, et le rappel est surestimé
+  d'autant : le rapport le signale.
+- **Désaccords à relire** : seulement les offres impliquées dans au moins
+  une paire mal ordonnée (rejetée notée au moins aussi haut que la moins
+  bien notée des intéressantes, et inversement). C'est le matériau à lire
+  avant de toucher un prompt.
+- **Par zone géographique** : AUC et intervalle par zone, la zone la plus
+  jugée en premier.
+
+`python -m scoring.eval.replay --sample 30 --out replay.jsonl` (ou
+`--ids ...`) rejoue le code de scoring **actuel** sur des offres déjà jugées,
+sans rien écrire, et compare ancien et nouveau score sur les mêmes offres
+(AUC avant/après, écart moyen, matches écartés par l'ancrage). C'est la
+moitié « avant/après » de la boucle : un changement de prompt se mesure sur
+un échantillon apparié avant de toucher les scores stockés. Deux appels
+Mistral par offre.
 
 ### 5.3 `scoring/embeddings/` — indexation et recherche vectorielle
 
@@ -751,13 +821,15 @@ au pire que l'offre en cours.
 |---|---|
 | `tests/test_geography.py` | `check_geography_rules` — 28 cas (11 de la spec, 6 ajoutés session 11 pour jobup.ch/Suisse romande, 11 en session 19 : correspondance par mot entier et formats de lieu LinkedIn) |
 | `tests/test_generation.py` | Structure du markdown généré (4 sections, ordre), garde-fou anti-fabrication (chevauchement lexical entre `matched_chunk_summary` et le profil source), absence de vocabulaire de mobilité en zone France, fidélité `StructuredAnalysis` ↔ `ScoringResult` |
-| `tests/test_llm_retry.py` | Mécanique du retry/backoff sur 429, en mock (4 cas déterministes : succès après 2 échecs, épuisement, 401 non retenté, timing exact du backoff) |
+| `tests/test_llm_retry.py` | Mécanique du retry/backoff sur 429, en mock (5 cas déterministes : succès après 2 échecs, épuisement, 401 non retenté, timing exact du backoff, quota de la minute épuisé → attente de 61 s) |
 | `tests/test_llm_retry_live.py` | Preuve du retry contre un **vrai** rate limit Mistral (20 appels réels en rafale serrée) — pas un test à lancer en routine (consomme du vrai quota API) |
 | `tests/test_jobup_parsing.py` | Extraction de l'entreprise des cartes jobup (`_card_company`) sur des textes de cartes réels |
 | `tests/test_linkedin_parsing.py` | Cartes de recherche et pages de détail LinkedIn sur du HTML réel (`tests/fixtures/linkedin/`, scripts retirés) : id, URL canonique, entités HTML, contrat/niveau traduits, salaire, description structurée en lignes, filtres stage/ressortissants |
 | `tests/test_cross_source.py` | Doublons entre sources (§5.1) sur les paires réelles de la première collecte LinkedIn (FIA, Talan, Nexthink traduit, piège Chaberton), comparaison des lieux, et 5 scénarios de stockage dans les deux sens sur un schéma Postgres jetable |
 | `tests/test_jobup_dedup.py` | Republications jobup (§5.1) : normalisation des titres, `is_same_offer` sur des descriptions réelles (cas limite 0,891, Senior vs Principal, même intitulé mais autre poste), et 5 scénarios `store_jobup_jobs` sur un schéma Postgres jetable (re-pointage qui garde score/verdict, alias vivant, nouvelle offre vue deux fois, postes distincts, doublons antérieurs) |
 | `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
+| `tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
+| `tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
@@ -914,6 +986,12 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 # Fusionner les offres jobup stockées sous plusieurs identifiants (§5.1)
 .venv/Scripts/python.exe -m scraper.merge_jobup_duplicates --dry-run
 
+# Évaluer les scores stockés contre les verdicts du dashboard (lecture seule)
+.venv/Scripts/python.exe -m scoring.eval.run --out eval_report.md
+
+# Rejouer le scoring actuel sur 30 + 30 offres jugées, sans écrire (avant/après)
+.venv/Scripts/python.exe -m scoring.eval.replay --sample 30 --out replay.jsonl
+
 # Lancer l'API + dashboard en local
 .venv/Scripts/python.exe -m uvicorn api.main:app --reload
 # puis ouvrir http://127.0.0.1:8000
@@ -922,7 +1000,7 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding; do .venv/Scripts/python.exe tests/test_$t.py; done
 
 # Docker (mode full, local)
 docker compose up -d
