@@ -40,3 +40,7 @@ orchestrator/runs/
 
 # Profil personnel : jamais versionné (injecté en CI depuis un secret)
 scoring/profile/
+
+# Sorties locales de scoring/eval (titres d’offres, verdicts personnels)
+eval_report*.md
+replay*.jsonl
