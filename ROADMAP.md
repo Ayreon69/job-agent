@@ -17,6 +17,9 @@ Après le plan initial : dashboard (sessions 9, 12, 17), jobup.ch (11), LinkedIn
 dashboard sur Vercel (démarrage lent de Render, voir session 20).
 Session 21 : évaluation du scoring contre les verdicts (`scoring/eval/`),
 correction des matches inventés sur les offres hors métier.
+Session 22 : revue complète du site, puis lot rapide (verdicts privés,
+compression, pool de connexions, archivage au lieu de suppression, liste
+paginée). **Avant de déployer l'API : migrer la base** (voir session 22).
 
 ## Session 1 (2026-07-10) — Scraper Hellowork + SQLite
 
@@ -3206,3 +3209,86 @@ appels de scoring + 1 de génération chacune). Les 19 `echec` du 2026-11-10
 - Seuil de bruit RAG permissif : les 3 chunks d'une recherche sont gardés
   dès que le meilleur passe le seuil, même s'ils sont loin.
 - Relancer les 52 offres en `echec`.
+
+## Session 22 (2026-11-12) : revue du site et lot rapide
+
+**Revue (code lu en entier, site testé en local sur les 912 offres) :**
+- Le dépôt GitHub est public et `GET /offers` renvoyait `user_verdict` à
+  tout visiteur : la démo montrait les 186 offres « intéressantes ».
+- `GET /offers` : 511 Ko non compressés à chaque chargement ; une connexion
+  Postgres neuve par requête (260-350 ms vers Neon, même pour une offre).
+- Vue Offres : 912 lignes, ~36 000 nœuds DOM, page de 96 000 px, 92 ms de
+  rendu par frappe dans la recherche.
+- `storage/cleanup.py` supprimait les offres après 30 jours, verdicts
+  compris — la vérité de référence de `scoring/eval`. Au 2026-11-12, 14
+  offres jugées devaient être supprimées au run suivant.
+- L'analyse rédigée (`analysis_markdown`) coûte un appel LLM sur trois et
+  n'est affichée nulle part. Aucun test en CI.
+
+**Livré :**
+- *Verdicts privés* (`api/main.py`) : `user_verdict` vaut `null` sans le
+  jeton propriétaire, dans la liste comme dans le détail. `Vary:
+  Authorization` ; `Cache-Control: private, no-store` pour le propriétaire.
+- *Compression* : `GZipMiddleware` au-dessus de 1 Ko. Mesuré : `/offers`
+  504 Ko → 60 Ko transférés, `app.css` 75 → 16 Ko.
+- *Pool de connexions* (`storage/db.py` : `open_pool`, `close_pool`) ouvert
+  par le `lifespan` de l'API ; `connect()` y emprunte une connexion. Réglé
+  pour Neon (`min_size=0`, `max_idle=120`, `check` à l'emprunt). Les scripts
+  batch ne changent pas. Dépendance : `psycopg[binary,pool]`,
+  `psycopg-pool==3.3.3` dans `docker/requirements-lock.txt`.
+- *Archivage* : colonne `jobs.archived_at`, ajoutée par `init_db()`
+  (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`). `storage/cleanup.py` archive
+  au lieu de supprimer. Une offre archivée sort de `GET /offers`, de la
+  file de l'orchestrateur et de la recherche de doublons entre sources ;
+  elle redevient active, avec son score et son verdict, dès qu'une collecte
+  la retrouve. `scoring/eval` lit toujours toutes les offres jugées.
+- *Liste paginée* (`api/static/js/views/offres.js`) : 60 lignes rendues,
+  la suite par 60 (défilement, bouton, ou curseur clavier qui dépasse).
+  Recherche, compteurs et navigation du tiroir portent toujours sur la
+  liste entière. Mesuré : 4 300 nœuds DOM, page de 6 900 px, 12 ms par
+  frappe.
+- `tests/db_fixture.py` : le Postgres embarqué des tests vit dans
+  `.pgtest/` (ignoré par git). Dans le dossier temporaire de Windows, le
+  nettoyage automatique avait supprimé `PG_VERSION` et la configuration :
+  tous les tests de base échouaient à `initdb`.
+
+**Vérifié :**
+- Tests : `test_api` 24/24 (verdict masqué/visible, gzip, une seule
+  connexion pour toutes les requêtes, offre archivée), `test_storage` 16/16
+  (archivage et réactivation), `test_cross_source` 22/22 (jumeau archivé),
+  `test_jobup_dedup` 20/20 ; inchangés `test_geography` 28/28,
+  `test_eval_metrics` 11/11, `test_scoring_grounding` 6/6, `test_llm_retry`
+  5/5, `test_jobup_parsing` 5/5, `test_linkedin_parsing` 27/27.
+- Migration rejouée sur une table à l'ancien schéma (colonne absente →
+  présente, `init_db()` idempotent).
+- Navigateur, sur une copie locale des 912 offres (lecture seule de Neon) :
+  vue publique sans aucun verdict, vue propriétaire avec les 549 ; verdict
+  posé puis relu ; bouton, défilement, filtre et `j`×70 sur la liste ;
+  `storage.cleanup --days 29` : 14 offres archivées, 898 dans `/offers`,
+  550 offres jugées toujours visibles par l'évaluation.
+- Pool contre Neon, après migration de la base (API locale, 5 appels
+  chacun) : détail d'une offre 261 ms → ~95 ms, liste 350 ms → ~200 ms.
+- Pas vérifié : la démo Render.
+
+**Déploiement, dans cet ordre :**
+1. Migrer la base : `python -c "from storage.db import init_db; init_db()"`
+   (ajoute `archived_at`, rien d'autre). **Fait le 2026-11-12** : colonne
+   présente dans Neon, 912 offres, 549 verdicts et 449 analyses inchangés.
+   L'API déployée ne lit pas cette colonne : elle continue de fonctionner.
+2. Fusionner dans `master` : Render redéploie l'API, la CI suivante archive
+   au lieu de supprimer. **Pas encore fait** : tant que `master` garde
+   l'ancien `storage/cleanup.py`, la CI supprime.
+
+**Reste à faire (issu de la revue) :**
+- `CLAUDE.md` versionné dans un dépôt public nomme l'employeur actuel,
+  l'ancienneté et le préavis : à sortir du dépôt (et de l'historique) si
+  c'est un problème.
+- Suivi des candidatures (à postuler → postulé → entretien → réponse), avec
+  dates, notes et relances.
+- Ne générer l'analyse rédigée qu'au-dessus d'un seuil de score ou sur une
+  offre gardée, et l'afficher dans le tiroir.
+- Vue publique : sans verdicts, tout y apparaît « à trier » (compteur
+  « attendent ton avis », pile de tri). À adapter pour un visiteur.
+- Tests en CI ; Vercel avec cache CDN sur `/offers` ; modèle et version de
+  prompt enregistrés avec chaque analyse ; « À la une » qui tient compte de
+  la fraîcheur ; pagination des colonnes de la Sélection.

@@ -228,6 +228,11 @@ La séparation suit la frontière public/privé : `jobs` contient ce que la
 démo publique peut montrer (l'offre, le score, les compteurs), `analyses` ce
 qui parle du candidat (points forts, écarts détaillés, analyse rédigée,
 traces). `ON DELETE CASCADE` : supprimer une offre supprime son analyse.
+`jobs.archived_at` (session 22) : une offre plus vue depuis 30 jours est
+archivée, pas supprimée. Elle sort de `GET /offers` et de la file du batch
+mais garde sa ligne, son score, son verdict et son analyse ; revue par une
+collecte, elle redevient active (`upsert_job`, `refresh_job`, `mark_seen`
+remettent `archived_at` à `NULL`).
 L'orchestrateur écrit le statut final et l'analyse **dans la même
 transaction** (`save_analysis`) : une offre au statut `analyse` a toujours
 son analyse en base.
@@ -250,14 +255,30 @@ sur une offre Hellowork réelle dont la date affichée avait changé un mois
 après le premier scraping), est **rafraîchi à chaque fois qu'une offre déjà
 connue réapparaît dans un scraping** (`upsert_job`, §5.1 plus bas). C'est le
 seul signal fiable de "cette offre est probablement encore active" —
-utilisé par `storage/cleanup.py` pour décider quoi supprimer.
+utilisé par `storage/cleanup.py` pour décider quoi archiver.
 
-`init_db()` crée les tables si elles n'existent pas. Les migrations de
+`init_db()` crée les tables si elles n'existent pas, et ajoute les colonnes
+arrivées depuis (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`, aujourd'hui
+`archived_at`) : le scraper, le nettoyage et l'orchestrateur l'appellent au
+démarrage, donc le premier run de CI migre la base. L'API ne l'appelle pas :
+**la base doit être migrée avant de déployer une API qui lit une nouvelle
+colonne.** Les migrations de
 colonnes de l'époque SQLite ont disparu avec le passage à Postgres :
 `storage/migrate_from_sqlite.py` a importé les 913 offres de l'ancien
 `jobs.db` (identifiants conservés, horodatages convertis en UTC). 16 lignes
 héritées n'ont pas de `last_seen_at` (colonne nullable pour elles) :
-`storage/cleanup.py` ne les supprime jamais, décision laissée ouverte.
+`storage/cleanup.py` ne les archive jamais, décision laissée ouverte.
+
+**Pool de connexions (session 22).** Ouvrir une connexion à Neon coûte un
+aller-retour TCP + TLS + authentification, mesuré à 260-350 ms par requête
+HTTP. L'API ouvre un pool au démarrage (`open_pool()`, `psycopg_pool`) et
+`connect()` y emprunte alors une connexion déjà ouverte. Réglages :
+`min_size=0` et `max_idle=120` (aucune connexion gardée quand personne
+n'utilise l'API, pour ne pas tenir éveillé le compute Neon, qui se suspend
+après 5 minutes), `check` à l'emprunt (une connexion fermée par Neon
+pendant sa suspension est remplacée au lieu de faire échouer la requête).
+Les scripts batch gardent leurs connexions à l'unité : ils en ouvrent une
+poignée, à des minutes d'intervalle.
 
 `connect()` ouvre une transaction courte : commit en sortie de bloc,
 rollback sur exception. La base étant distante, le scraper n'en garde plus
@@ -632,11 +653,17 @@ jamais un résultat de pipeline :
 | Endpoint | Rôle |
 |---|---|
 | `GET /health` | 3 vérifications sans appel réseau : clé Mistral présente, modèle d'embeddings chargé, base accessible. `200` si tout passe, `503` sinon. |
-| `GET /offers` | Liste légère (statut, score, zone, secteur, dates, compteurs gaps/incertains, `user_verdict`, source, contrat, salaire, expérience, lien, `last_seen_at`) pour le dashboard. |
-| `GET /offers/{id}` | Détail : description de l'offre, secteur, compteurs, `user_verdict`. Pour le propriétaire seulement : matches/gaps/uncertain_flags, markdown, 3 traces JSON. 404 seulement si l'`offer_id` n'existe pas. |
+| `GET /offers` | Liste légère des offres actives (statut, score, zone, secteur, dates, compteurs gaps/incertains, source, contrat, salaire, expérience, lien, `last_seen_at`) pour le dashboard. `user_verdict` pour le propriétaire seulement (`null` sinon). Les offres archivées n'y figurent pas. |
+| `GET /offers/{id}` | Détail : description de l'offre, secteur, compteurs. Pour le propriétaire seulement : `user_verdict`, matches/gaps/uncertain_flags, markdown, 3 traces JSON. Répond aussi pour une offre archivée. 404 seulement si l'`offer_id` n'existe pas. |
 | `GET /owner` | `{"owner": true/false}` : le jeton envoyé est-il celui du propriétaire ? Utilisé par le dashboard avant de garder un jeton collé. |
 | `POST /offers/{id}/verdict` | Propriétaire seulement (401 sinon). Enregistre (ou efface, `verdict: null`) le tri manuel. Simple écriture en base, disponible dans les deux `API_MODE`. |
 | `POST /analyze` | Propriétaire seulement. Relance le pipeline complet sur une offre déjà en base. Synchrone (~30-90s), désactivé (503) en mode `readonly`. |
+
+Depuis la session 22 : les réponses de plus de 1 Ko sont compressées
+(`GZipMiddleware` : `GET /offers` passe de ~510 Ko à ~60 Ko sur le réseau) ;
+les deux `GET /offers…` portent `Vary: Authorization` (la même URL répond
+différemment avec le jeton) et, pour le propriétaire,
+`Cache-Control: private, no-store`.
 
 **Accès propriétaire (session 20)** — la base étant désormais partagée et
 persistante, une écriture anonyme sur la démo publique modifierait les
@@ -704,7 +731,8 @@ Les pages :
   ses démarches) ou copie Markdown. Une alerte signale les offres gardées
   qui n'apparaissent plus dans les collectes depuis 3 jours (mesuré par
   rapport au dernier passage du scraper, pas à « maintenant ») : elles
-  seront supprimées à 30 jours par `storage/cleanup.py`.
+  seront archivées à 30 jours par `storage/cleanup.py` (elles quittent le
+  dashboard mais restent en base avec leur verdict).
 - **Coulisses** — le pipeline expliqué avec ses vrais chiffres, le rythme
   de collecte jour par jour (les pannes s'y voient comme des trous),
   l'état de `GET /health`, et les trois règles non négociables.
@@ -781,7 +809,7 @@ ici). Cron quotidien à 06:00 UTC (~08:00 Paris) + déclenchement manuel
 (`workflow_dispatch`). Enchaîne : build de l'index ChromaDB (reconstruit à
 chaque run depuis les fichiers source versionnés, jamais persisté
 lui-même) → scraper (Hellowork + jobup.ch + LinkedIn, rafraîchit `last_seen_at` pour
-toute offre déjà connue qu'il retrouve) → **suppression des offres
+toute offre déjà connue qu'il retrouve) → **archivage des offres
 obsolètes** (`storage/cleanup.py`, voir ci-dessous) → orchestrateur batch
 (`--max-minutes 50` : plus de nouvelle offre une fois le budget dépensé, la
 file reprend au run suivant) → rattrapage des scores manquants. Chaque étape
@@ -792,8 +820,10 @@ refuse l'IP du runner, l'étape réussit quand même avec les deux autres
 sources (voir §5.1bis).
 
 **`storage/cleanup.py`** (`python -m storage.cleanup [--days 30]
-[--dry-run]`) supprime toute offre dont `last_seen_at` dépasse le seuil
-(30 jours par défaut), avec son analyse (cascade). Le
+[--dry-run]`) archive toute offre dont `last_seen_at` dépasse le seuil
+(30 jours par défaut) : `archived_at` est rempli, rien n'est supprimé.
+Jusqu'à la session 22 le script supprimait les lignes, et les verdicts avec
+elles — or ces verdicts sont la vérité de référence de `scoring/eval`. Le
 choix de `last_seen_at` plutôt que `published_at` (essayé en premier, puis
 abandonné) est délibéré et vérifié en conditions réelles : `published_at`
 est la date affichée par la source, que certains sites republient/
@@ -802,7 +832,7 @@ offre Hellowork scrapée le 13/07 affichait "Publiée le 12/08" un mois plus
 tard) — elle ne reflète donc pas fiablement si une offre est toujours en
 ligne. **Décision assumée : aucune protection pour les offres déjà triées**
 (`user_verdict` non pris en compte) — une offre marquée "intéressante" est
-supprimée comme n'importe quelle autre une fois le seuil dépassé.
+archivée comme n'importe quelle autre une fois le seuil dépassé.
 
 **Persistance dans Postgres, plus par commit** (session 20) — de la session
 8 à la 19, le bot committait `storage/jobs.db` après chaque étape. Simple,
@@ -827,7 +857,7 @@ au pire que l'offre en cours.
 | `tests/test_linkedin_parsing.py` | Cartes de recherche et pages de détail LinkedIn sur du HTML réel (`tests/fixtures/linkedin/`, scripts retirés) : id, URL canonique, entités HTML, contrat/niveau traduits, salaire, description structurée en lignes, filtres stage/ressortissants |
 | `tests/test_cross_source.py` | Doublons entre sources (§5.1) sur les paires réelles de la première collecte LinkedIn (FIA, Talan, Nexthink traduit, piège Chaberton), comparaison des lieux, et 5 scénarios de stockage dans les deux sens sur un schéma Postgres jetable |
 | `tests/test_jobup_dedup.py` | Republications jobup (§5.1) : normalisation des titres, `is_same_offer` sur des descriptions réelles (cas limite 0,891, Senior vs Principal, même intitulé mais autre poste), et 5 scénarios `store_jobup_jobs` sur un schéma Postgres jetable (re-pointage qui garde score/verdict, alias vivant, nouvelle offre vue deux fois, postes distincts, doublons antérieurs) |
-| `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
+| `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, archivage (offre, verdict et analyse conservés ; réactivation par `upsert_job`, `mark_seen`, `refresh_job`), import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
 | `tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
 | `tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, aucun propriétaire sans `OWNER_TOKEN` |
