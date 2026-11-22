@@ -3374,3 +3374,47 @@ offres jugées sont intéressantes ; 378 des 540 rejets sont en Suisse romande
   (Aix-en-Provence, liste de villes US) : ne pas tout basculer sur la source.
   À corriger, puis re-noter les offres touchées (écriture Neon + Mistral).
 - 2 offres stockées `suisse_romande` que le code actuel classe `rhone_alpes`.
+
+---
+
+## Session 25 — géographie corrigée, zone neutre dans le score (2026-11-23)
+
+**Décisions de l'utilisateur :** plus de préférence pour les Émirats
+(collecte arrêtée, rien supprimé, reprise possible) ; légère préférence pour
+la Suisse puis Lyon, mais équivalentes pour le score.
+
+**Fait (branche `fix/geographie-zones`) :**
+- `check_geography_rules(location, source=None)` : une offre jobup sans
+  signal français ou étranger est romande (`source_jobup`) ; communes vues
+  en base ajoutées (hors homonymes français) ; villes françaises et
+  étrangères ajoutées pour que le repli ne les rende pas suisses. `source`
+  passé par tous les appelants de `score_offer`.
+- Zone neutre dans le score : `priority_rank` retiré des prompts de scoring
+  et d'analyse, consigne explicite au LLM. Le rang n'ordonne plus que la
+  file : Suisse romande 1, Rhône-Alpes 2, Suisse autre 3, France hors RA 4,
+  UAE 5.
+- LinkedIn : `DEFAULT_LOCATIONS = ["Genève", "Vaud"]`, `UAE_LOCATIONS` gardé
+  pour reprendre (`--linkedin-location Dubai --linkedin-location "Abu Dhabi"`).
+- jobup : un « Lieu de travail » vide ne prend plus le libellé suivant
+  (4 offres avaient « Taux d'activité: » pour lieu).
+
+**Mesuré sur Neon, en lecture seule :** 82 offres sur 1 088 changent de zone
+avec le nouveau code, toutes à raison : 79 jobup `autre_france` → romande,
+2 « Crolles - 38 » romande → Rhône-Alpes (bug de sous-chaîne d'avant la
+session 19), 1 offre multi-sites US → `inconnu`. 70 actives, 54 déjà
+jugées (52 rejetées), 16 en attente.
+
+**Pas fait, accord requis :**
+- Neon garde les anciennes zones et les anciens scores : écrire les zones
+  corrigées (sans LLM), puis re-noter au moins les 16 offres actives en
+  attente (Mistral, ~2 appels par offre).
+- Effet réel de la consigne « zone neutre » sur les scores : non mesuré
+  (rejeu `scoring/eval/replay.py` = appels Mistral).
+- Les règles de ton du profil (`geography_rules.md`, hors git, secret CI
+  `JOB_AGENT_PROFILE`) parlent encore de « dernière priorité » pour la
+  Suisse alémanique et de relocalisation assumée aux UAE : la consigne du
+  prompt les neutralise pour le score, pas pour le texte. À réécrire par
+  l'utilisateur, puis secret à mettre à jour.
+- ADR-014 « zone neutre dans le score » proposé, pas écrit.
+- Les offres UAE ne seront plus revues par la collecte : `storage.cleanup`
+  les archivera après 30 jours (archivées, pas supprimées, ADR-007).

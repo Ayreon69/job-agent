@@ -166,6 +166,7 @@ def process_offer(offer: dict) -> OrchestrationResult:
             title=offer["title"],
             location=offer.get("location"),
             description=description,
+            source=offer.get("source"),
         )
         trace.log(
             f"scoring terminé: score={scoring_result.score}, zone={scoring_result.geography_zone}, "

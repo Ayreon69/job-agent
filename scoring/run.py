@@ -24,11 +24,11 @@ logger = logging.getLogger(__name__)
 def load_offer(offer_id: int) -> dict:
     with connect() as conn:
         row = conn.execute(
-            "SELECT id, title, location, description FROM jobs WHERE id = %s", (offer_id,)
+            "SELECT id, title, location, description, source FROM jobs WHERE id = %s", (offer_id,)
         ).fetchone()
     if row is None:
         raise ValueError(f"No offer with id={offer_id}")
-    return {"id": row[0], "title": row[1], "location": row[2], "description": row[3]}
+    return {"id": row[0], "title": row[1], "location": row[2], "description": row[3], "source": row[4]}
 
 
 def main() -> None:
@@ -43,6 +43,7 @@ def main() -> None:
         title=offer["title"],
         location=offer["location"],
         description=offer["description"],
+        source=offer["source"],
     )
 
     print(f"\n=== Offre {offer['id']} — {offer['title']} ({offer['location']}) ===")

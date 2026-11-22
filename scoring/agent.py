@@ -363,7 +363,9 @@ def _search_requirement(trace: DecisionTrace, label: str, atoms: list[str], nois
     return matched_chunks, False
 
 
-def score_offer(offer_id: int, title: str, location: str, description: str) -> ScoringResult:
+def score_offer(
+    offer_id: int, title: str, location: str, description: str, source: str | None = None
+) -> ScoringResult:
     trace = DecisionTrace(offer_id=offer_id)
 
     # 0. Seuil de bruit lu une fois par offre (pas au niveau module — voir
@@ -374,7 +376,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
     logger.info("[offer %s] seuil de bruit utilisé: %.4f", offer_id, noise_threshold)
 
     # 1. Géographie en premier, avant tout appel RAG.
-    geo_verdict = check_geography_rules(location)
+    geo_verdict = check_geography_rules(location, source)
     trace.geography_verdict = geo_verdict
     logger.info("[offer %s] geography verdict: %s", offer_id, geo_verdict)
 
@@ -418,6 +420,9 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         "Un match n'est possible QUE pour une compétence listée ci-dessous avec des chunks "
         "profil ; matched_chunk_summary reprend ce que disent ces chunks, avec leurs mots, "
         "rien d'autre. Sans chunk profil, pas de match. "
+        "La localisation ne change pas le score : le candidat vise la Suisse et Rhône-Alpes "
+        "sans préférence notable, et la zone ne sert qu'aux règles de ton. Ne pénalise ni ne "
+        "favorise une offre pour sa zone ou une règle de ton. "
         "Quand le profil couvre le cœur d'une compétence mais pas un détail précis de "
         "l'exigence, sépare les deux : un match pour la partie couverte, un gap pour le "
         "seul détail manquant, nommé précisément (ex: gap « refonte d'un modèle de données "
@@ -432,7 +437,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
 
     context_parts = [
         f"OFFRE: {title}\nLocalisation brute: {location}\n",
-        f"Verdict géographique: zone={geo_verdict.zone}, priority_rank={geo_verdict.priority_rank}, "
+        f"Verdict géographique: zone={geo_verdict.zone}, "
         f"mobility_signal_allowed={geo_verdict.mobility_signal_allowed}\n",
     ]
     if tone_chunks:

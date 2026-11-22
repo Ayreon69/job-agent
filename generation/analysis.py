@@ -238,7 +238,7 @@ def generate_analysis(result: ScoringResult, offer_title: str, offer_description
     user_prompt_parts = [
         f"OFFRE: {offer_title}",
         f"Score de matching: {result.score}/100",
-        f"Zone géographique: {result.geography_zone} (priority_rank={result.geography_priority_rank})",
+        f"Zone géographique: {result.geography_zone}",
         "",
         "Règle de ton géographique à respecter strictement:",
         tone_text or "(aucune règle de ton spécifique trouvée — reste neutre et factuel, sans mention de mobilité)",

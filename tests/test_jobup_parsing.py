@@ -52,6 +52,15 @@ CASES = [
 ]
 
 
+# Session 25 : « Lieu de travail » vide, la ligne suivante est le libellé
+# suivant ; 4 offres avaient « Taux d'activité: » pour lieu.
+FIELD_CASES = [
+    (["Data Analyst", "Lieu de travail:", "Taux d'activité:", "100%"], "Lieu de travail:", None),
+    (["Data Analyst", "Lieu de travail:", "Meyrin", "Taux d'activité:", "100%"], "Lieu de travail:", "Meyrin"),
+    (["Data Analyst", "Lieu de travail:"], "Lieu de travail:", None),
+]
+
+
 def main() -> None:
     failures = 0
     for lines, title, expected in CASES:
@@ -62,7 +71,15 @@ def main() -> None:
         failures += not ok
         print(f"[{'OK' if ok else 'FAIL'}] {title!r:28} -> {got!r}" + ("" if ok else f"  (attendu {expected!r})"))
 
-    print(f"\n{len(CASES) - failures}/{len(CASES)} cas passés")
+    for lines, label, expected in FIELD_CASES:
+        got = _card_field(lines, label)
+        ok = got == expected
+        failures += not ok
+        print(f"[{'OK' if ok else 'FAIL'}] champ {lines[2] if len(lines) > 2 else '(fin)'!r:20} -> {got!r}"
+              + ("" if ok else f"  (attendu {expected!r})"))
+
+    total = len(CASES) + len(FIELD_CASES)
+    print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)
 

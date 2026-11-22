@@ -1,7 +1,7 @@
 # ADR-001 — Géographie déterministe, hors RAG
 
 - **Statut** : Acceptée
-- **Date** : 2026-07-11 (session 3, complétée en sessions 11 et 19)
+- **Date** : 2026-07-11 (session 3, complétée en sessions 11, 19 et 25)
 
 ## Contexte
 
@@ -15,8 +15,11 @@ suisse-allemand » remontait la règle romande en premier (session 2).
 
 `scoring/geography.py::check_geography_rules` classe la zone par règles
 déterministes : ville connue, puis département (Rhône-Alpes), puis abréviation
-cantonale. Correspondance par **mot entier**. La zone est calculée une seule
-fois et consommée telle quelle par tous les modules en aval.
+cantonale. Correspondance par **mot entier**. Depuis la session 25, la source
+de l'offre sert de dernier indice : une offre jobup (interrogé sur Genève, Vaud
+et Neuchâtel seulement) sans signal français ou étranger est romande. La zone
+est calculée une seule fois et consommée telle quelle par tous les modules en
+aval.
 
 ## Options écartées
 
@@ -26,8 +29,13 @@ fois et consommée telle quelle par tous les modules en aval.
 ## Conséquences
 
 - Testable exhaustivement (`tests/test_geography.py`).
-- Une ville absente des listes tombe à côté. Bug connu de la session 24 : des
-  communes genevoises et vaudoises (Meyrin, Carouge, Pully…) sont classées
-  `autre_france`. Ajouter une ville, c'est ajouter un test.
+- Une ville absente des listes tombe à côté. Session 24 : 79 offres jobup
+  de communes genevoises, vaudoises et neuchâteloises (Meyrin, Carouge,
+  Pully…) étaient classées `autre_france`. Corrigé en session 25 par la
+  liste et le repli jobup. Hors jobup, une commune inconnue tombe encore à
+  côté : ajouter une ville, c'est ajouter un test.
+- Une commune suisse homonyme d'une commune française (Aubonne, Lavigny,
+  Boussens, Saint-Blaise) n'est pas dans la liste : seul le repli jobup la
+  rend romande.
 - En sous-chaîne, « Suisse romande » tombait en UAE via « oman », d'où le
   mot entier (session 19).

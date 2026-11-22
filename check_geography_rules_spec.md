@@ -27,7 +27,7 @@ l'agent de scoring puisse l'exploiter facilement :
 ```python
 GeographyVerdict = {
     "zone": "suisse_romande" | "rhone_alpes" | "uae_gcc" | "suisse_autre" | "autre_france" | "inconnu",
-    "priority_rank": 1 | 2 | 3 | 4 | None,   # None si zone = "autre_france" ou "inconnu"
+    "priority_rank": 1 | 2 | 3 | 4 | 5 | None,   # ordre de la file du batch seulement (session 25) ; None si "inconnu"
     "mobility_signal_allowed": bool,          # False pour rhone_alpes/autre_france, True sinon
     "matched_keyword": str | None,            # le mot-clé ou département qui a permis le matching, pour audit/debug
     "match_method": "departement" | "ville_connue" | "aucun",  # traçabilité du type de matching utilisé
@@ -68,16 +68,16 @@ Villefranche-sur-Saône) sans avoir à énumérer toutes les communes.
    pas "rhone_alpes" par défaut. Le doute doit profiter à la prudence, pas à
    l'inclusion automatique dans le périmètre Rhône-Alpes.
 
-**UAE / GCC (priority_rank = 3, mobility_signal_allowed = True) :**
+**UAE / GCC (priority_rank = 5, mobility_signal_allowed = True) :**
 Dubai, Dubaï, Abu Dhabi, Abou Dabi, UAE, Émirats, Emirats, Sharjah, Doha, Qatar,
 Riyadh, Riyad, Arabie Saoudite, Saudi Arabia, Koweït, Kuwait, Bahrain, Bahreïn,
 Oman, Muscat.
 
-**Suisse hors romande (priority_rank = 4, mobility_signal_allowed = True) :**
+**Suisse hors romande (priority_rank = 3, mobility_signal_allowed = True) :**
 Zurich, Zürich, Bâle, Basel, Berne, Bern, Lucerne, Lucerna, Winterthur, Lugano,
 Tessin, Ticino, Suisse alémanique, Deutschschweiz.
 
-**Autre France (priority_rank = None, mobility_signal_allowed = False) :**
+**Autre France (priority_rank = 4, mobility_signal_allowed = False) :**
 Toute ville française non listée ci-dessus (Paris, Marseille, Toulouse, etc.) ou
 mention générique "France" sans ville identifiée dans les listes précédentes.
 
@@ -108,16 +108,20 @@ scoring plutôt que de deviner.
 
 Sur des chaînes réalistes, pas seulement des noms de ville isolés :
 - "Genève, Suisse" → suisse_romande, rank 1, mobility True
-- "Zurich (ZH)" → suisse_autre, rank 4, mobility True
+- "Zurich (ZH)" → suisse_autre, rank 3, mobility True
 - "Lyon 3e arrondissement" → rhone_alpes, rank 2, mobility False
 - "Civrieux (01)" → rhone_alpes, rank 2, mobility False
 - "Bourgoin-Jallieu (38300)" → rhone_alpes (via département 38), rank 2, mobility False
 - "Villefranche-sur-Saône, 69400" → rhone_alpes (via département 69), rank 2, mobility False
-- "Dubai, UAE" → uae_gcc, rank 3, mobility True
-- "Paris 8e" → autre_france, rank None, mobility False
+- "Dubai, UAE" → uae_gcc, rank 5, mobility True
+- "Paris 8e" → autre_france, rank 4, mobility False
 - "Suisse" (seul, sans ville) → inconnu, rank None, mobility False
 - "Full remote" → inconnu, rank None, mobility False
 - "Fribourg" → suisse_romande (approximation documentée), rank 1, mobility True
+- Session 25, `check_geography_rules(location, source="jobup")` : sans ville
+  connue ni département, une offre jobup est suisse_romande (méthode
+  `source_jobup`), sauf mention de la France (autre_france) ou d'un pays
+  étranger (inconnu). Sans source, comportement inchangé.
 
 ## Intégration avec l'agent de scoring
 

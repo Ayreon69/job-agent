@@ -43,8 +43,9 @@ départ (voir `CLAUDE.md`) :
    indexation vectorielle plutôt qu'un simple prompt full-context.
 
 Le profil ciblé est celui de l'utilisateur : Data Analyst/Scientist 3,5+ ans
-d'expérience, cherchant en priorité la Suisse romande, puis les Émirats
-Arabes Unis/Moyen-Orient, puis Lyon en repli pragmatique (voir §6).
+d'expérience, cherchant en Suisse romande et à Lyon, avec une légère
+préférence pour la Suisse (voir §6). Les Émirats ne sont plus une cible
+depuis la session 25.
 
 ## 2. Vue d'ensemble de l'architecture
 
@@ -59,7 +60,7 @@ flowchart TD
     subgraph Sources["Sources d'offres"]
         HW["Hellowork.com<br/>(France / Rhône-Alpes)"]
         JU["jobup.ch<br/>(Suisse romande)"]
-        LI["LinkedIn, sans compte<br/>(Suisse romande, Émirats)"]
+        LI["LinkedIn, sans compte<br/>(Suisse romande ; Émirats en pause)"]
     end
 
     HW -->|scraper/hellowork.py| SCR
@@ -423,10 +424,12 @@ distinguer fiablement Suisse romande et Suisse alémanique (une requête
 piège "Zurich, environnement suisse-allemand" faisait remonter la règle
 romande en premier). Le matching se fait par mots-clés de ville connue en
 priorité, puis code département (Rhône-Alpes uniquement), puis abréviation
-cantonale suisse (`VD`/`NE`/`GE`/`FR`/`VS`) en repli. Retourne un
+cantonale suisse (`VD`/`NE`/`GE`/`FR`/`VS`) en repli, et enfin la source :
+une offre jobup sans signal français ou étranger est romande (session 25).
+Retourne un
 `GeographyVerdict` (zone, rang de priorité, autorisation du signal de
 mobilité, méthode de match utilisée) — voir `check_geography_rules_spec.md`
-pour la spec formelle et `tests/test_geography.py` pour les 17 cas testés.
+pour la spec formelle et `tests/test_geography.py` pour les 51 cas testés.
 
 **`scoring/llm.py`** — client Mistral minimal, deux fonctions
 (`call_llm`/`call_llm_json`). Gère un contournement d'un bug d'empaquetage
@@ -749,11 +752,12 @@ lui, seuls les compteurs sont visibles et le tiroir le dit.
 Ces règles viennent de `CLAUDE.md` et **conditionnent tout le pipeline** —
 elles ne sont jamais réinventées ailleurs dans le code :
 
-- **Priorités géographiques**, dans l'ordre : Suisse romande (1) → UAE/Golfe
-  (3, priorité absolue en type de rôle mais rang 3 dans `ZONE_CONFIG` faute
-  de source de scraping dédiée à ce jour) → Suisse alémanique/italienne (4)
-  → Lyon/Rhône-Alpes (2 dans le code, repli pragmatique).
-  Implémentées dans `scoring/geography.py::ZONE_CONFIG`.
+- **Zones et score** (session 25) : la zone ne change pas le score. Suisse
+  et Lyon sont équivalentes ; la légère préférence pour la Suisse ne joue
+  que sur l'ordre de la file du batch (`ZONE_CONFIG.priority_rank` : Suisse
+  romande 1, Rhône-Alpes 2, Suisse autre 3, France hors Rhône-Alpes 4,
+  UAE 5). Les Émirats ne sont plus collectés (`scraper/linkedin.py`,
+  `UAE_LOCATIONS`), mais les offres déjà en base restent.
 - **Séparation stricte du signal de mobilité par géographie** :
   - Lyon/France : zéro mention, y compris en négation.
   - Suisse : mobilité personnelle mentionnable.

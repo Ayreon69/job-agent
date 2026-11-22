@@ -110,8 +110,9 @@ voir `DOCUMENTATION.md`.
   `check_geography_rules`, de façon déterministe, hors RAG (ADR-001), et
   jamais recalculée par un module en aval.
 - **Rang de priorité** (`priority_rank`) — ordre de traitement de la file
-  dans `ZONE_CONFIG` (1 Suisse romande, 2 Rhône-Alpes, 3 UAE, 4 Suisse
-  autre). Voir l'ambiguïté n° 4.
+  du batch, et rien d'autre, dans `ZONE_CONFIG` (1 Suisse romande,
+  2 Rhône-Alpes, 3 Suisse autre, 4 France hors Rhône-Alpes, 5 UAE). N'entre
+  pas dans le score depuis la session 25 : la zone y est neutre.
 - **Règle de ton** — chunk de `geography_rules.md` qui dit comment parler
   d'une zone. N'est **jamais** une preuve de compétence.
 - **Signal de mobilité** (`mobility_signal_allowed`) — droit de mentionner la
@@ -192,11 +193,10 @@ dans le code ou la doc) quand on touche la zone concernée.
    *pertinence* est réservé au calcul, *verdict* au jugement humain.
 3. **« doublon »** seul ne veut rien dire : toujours préciser lequel des
    quatre (republication, alias, doublon entre sources, doublon probable).
-4. **« priorité géographique »** : `priority_rank` met Rhône-Alpes en 2 et
-   les UAE en 3, alors que `DOCUMENTATION.md` §6 décrit les UAE comme
-   « priorité absolue en type de rôle » et Lyon comme « repli pragmatique ».
-   Le rang sert à ordonner la file, pas à dire ce que préfère le candidat. À
-   clarifier : renommer le rang, ou aligner la doc.
+4. **« priorité géographique »** : résolue en session 25. Le rang ordonne
+   la file du batch ; le score ignore la zone (Suisse et Lyon équivalentes,
+   légère préférence pour la Suisse dans l'ordre de la file). Les UAE ne
+   sont plus une cible : leur collecte est en pause, pas supprimée.
 5. **« maillon faible »** : l'ADR-002 dit qu'un atome sans preuve rend toute
    l'exigence incertaine ; depuis la session 23, la couverture partielle
    donne un match + un gap ciblé. Les deux règles coexistent dans le prompt

@@ -36,11 +36,14 @@ logger = logging.getLogger(__name__)
 def load_offer(offer_id: int) -> dict:
     with connect() as conn:
         row = conn.execute(
-            "SELECT id, title, location, description, company, url FROM jobs WHERE id = %s", (offer_id,)
+            "SELECT id, title, location, description, company, url, source FROM jobs WHERE id = %s", (offer_id,)
         ).fetchone()
     if row is None:
         raise ValueError(f"No offer with id={offer_id}")
-    return {"id": row[0], "title": row[1], "location": row[2], "description": row[3], "company": row[4], "url": row[5]}
+    return {
+        "id": row[0], "title": row[1], "location": row[2], "description": row[3], "company": row[4], "url": row[5],
+        "source": row[6],
+    }
 
 
 def load_new_offers(include_missing_scores: bool = False, limit: int | None = None, scoring_only: bool = False) -> list[dict]:
@@ -59,13 +62,13 @@ def load_new_offers(include_missing_scores: bool = False, limit: int | None = No
     # Archived offers (storage/cleanup.py) are no longer listed anywhere:
     # no LLM call is spent on them.
     sql = (
-        "SELECT id, title, location, description, company, url FROM jobs "
+        "SELECT id, title, location, description, company, url, source FROM jobs "
         f"WHERE {where} AND archived_at IS NULL ORDER BY id"
     )
     with connect() as conn:
         rows = conn.execute(sql).fetchall()
     offers = [
-        {"id": r[0], "title": r[1], "location": r[2], "description": r[3], "company": r[4], "url": r[5]}
+        {"id": r[0], "title": r[1], "location": r[2], "description": r[3], "company": r[4], "url": r[5], "source": r[6]}
         for r in rows
     ]
     # Geographic priority first, then arrival order (session 19). A batch
@@ -73,7 +76,7 @@ def load_new_offers(include_missing_scores: bool = False, limit: int | None = No
     # ~180, and in plain id order every new Suisse romande offer would wait
     # days behind that backlog. The zone comes from the same deterministic
     # rules scoring applies (no LLM call); unranked zones go last.
-    offers.sort(key=lambda o: (check_geography_rules(o["location"] or "").priority_rank or 99, o["id"]))
+    offers.sort(key=lambda o: (check_geography_rules(o["location"] or "", o["source"]).priority_rank or 99, o["id"]))
     return offers[:limit] if limit is not None else offers
 
 
@@ -86,7 +89,7 @@ def score_only(offer: dict) -> int:
     try:
         result = score_offer(
             offer_id=offer["id"], title=offer["title"],
-            location=offer.get("location"), description=offer.get("description"),
+            location=offer.get("location"), description=offer.get("description"), source=offer.get("source"),
         )
     except Exception as exc:
         logger.error("[offer %s] scoring échoué: %r", offer["id"], exc)
