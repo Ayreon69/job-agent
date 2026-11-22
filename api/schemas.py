@@ -37,6 +37,7 @@ class OfferSummary(BaseModel):
     company: str | None
     status: str
     score: int | None = Field(default=None, description="Score 0-100, null if not yet analyzed")
+    interest_prob: float | None = Field(default=None, description="Owner only. P(interesting) learned from the owner's verdicts (scoring/preference.py), null for judged or archived offers and for zones the model does not learn. Never replaces score.")
     geography_zone: str | None = Field(default=None, description="Zone from check_geography_rules, null if not yet analyzed")
     gaps_count: int | None = Field(default=None, description="Number of confirmed gaps (ScoringResult.gaps via generation's StructuredAnalysis), null if not yet analyzed")
     uncertain_count: int | None = Field(default=None, description="Number of uncertain flags (ScoringResult.uncertain_flags), null if not yet analyzed")
@@ -60,6 +61,7 @@ class OfferDetailResponse(BaseModel):
     url: str
     status: str
     score: int | None = Field(default=None, description="Score 0-100, null if not yet analyzed")
+    interest_prob: float | None = Field(default=None, description="Owner only. P(interesting) learned from the owner's verdicts (scoring/preference.py), null for judged or archived offers and for zones the model does not learn. Never replaces score.")
     geography_zone: str | None = Field(default=None, description="Zone from check_geography_rules, null if not yet analyzed")
     published_at: str | None = Field(default=None, description="Publication date as scraped from the source offer (jobs.published_at), format varies by source and is not normalized")
     published_at_sortable: str | None = Field(default=None, description="published_at parsed into ISO 8601 (YYYY-MM-DD) so the dashboard can sort chronologically instead of lexicographically across sources' different date formats; null if published_at is missing or in an unrecognized format")

@@ -1,12 +1,12 @@
 // "Offres" — the full list: search, filters, sort, keyboard navigation and
 // one-key verdicts.
 
-import { esc, icon, fold, searchText, ZONE_LABELS, ZONE_ORDER, SOURCE_LABELS, VERDICTS, VERDICT_META, companyOf, parsePublished, isTriageable, plural, titleOf } from "../format.js";
+import { esc, icon, byRelevance, fold, searchText, ZONE_LABELS, ZONE_ORDER, SOURCE_LABELS, VERDICTS, VERDICT_META, companyOf, parsePublished, isTriageable, plural, titleOf } from "../format.js";
 import { store, isNew, prefs } from "../store.js";
-import { $, $$, metaLine, zoneChip, sectorChip, newDot, dateLabel, verdictControl, decide, scorePill, twinBadge, staleChip } from "../ui.js";
+import { $, $$, metaLine, zoneChip, sectorChip, newDot, dateLabel, verdictControl, decide, scorePill, interestChip, twinBadge, staleChip } from "../ui.js";
 import { drawerOpenId } from "../drawer.js";
 
-const DEFAULTS = { q: "", verdict: "", zone: "", sector: "", source: "", min: 0, onlyNew: false, sort: "score" };
+const DEFAULTS = { q: "", verdict: "", zone: "", sector: "", source: "", min: 0, onlyNew: false, sort: "relevance" };
 let f = { ...DEFAULTS };
 let root;
 let ctx;
@@ -24,6 +24,7 @@ let shown = PAGE;
 let moreWatcher = null;
 
 const SORTS = {
+  relevance: { label: "Pertinence", fn: byRelevance },
   score: { label: "Score", fn: (a, b) => (b.score ?? -1) - (a.score ?? -1) || b.id - a.id },
   recent: { label: "Repérées récemment", fn: (a, b) => (b._firstSeen ?? 0) - (a._firstSeen ?? 0) || (b.score ?? -1) - (a.score ?? -1) },
   published: { label: "Date de publication", fn: (a, b) => (parsePublished(b.published_at) ?? 0) - (parsePublished(a.published_at) ?? 0) },
@@ -169,7 +170,7 @@ function rowHtml(o, i) {
     <li class="row ${i === cursor ? "is-cursor" : ""} ${o.user_verdict ? `row--${o.user_verdict}` : ""} ${drawerOpenId() === o.id ? "is-open" : ""}" data-id="${o.id}" style="--i:${Math.min(i, 20)}">
       <div class="row__score">${scorePill(o.score)}</div>
       <div class="row__main">
-        <h3 class="row__title">${highlight(titleOf(o))} ${twinBadge(o)}${newDot(o)}</h3>
+        <h3 class="row__title">${highlight(titleOf(o))} ${interestChip(o)}${twinBadge(o)}${newDot(o)}</h3>
         <p class="row__company">${highlight(companyOf(o))}</p>
         <p class="meta">${metaLine(o, { withSource: true })}</p>
       </div>

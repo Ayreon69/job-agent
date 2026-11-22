@@ -61,6 +61,28 @@ export function scoreTier(score) {
 
 export const TIER_LABELS = { hot: "Très pertinente", warm: "Pertinente", mild: "Partielle", cold: "Faible", none: "Non scorée" };
 
+// Reading order by interest_prob (owner only, scoring/preference.py). Not a
+// plain `interest_prob ?? score / 100`: the two scales don't compare, and most
+// pending offers are in a zone without probability (UAE), whose 78 would read
+// as 78 % and bury the offers the model recommends. Hence four groups:
+//   0. likely interesting (>= 50 %), by probability
+//   1. no probability, by score — every offer, for a visitor
+//   2. likely rejected (< 50 %), by probability: low, never hidden
+//   3. already judged, by score
+function relevanceGroup(o) {
+  if (o.user_verdict) return 3;
+  if (o.interest_prob === null || o.interest_prob === undefined) return 1;
+  return o.interest_prob >= 0.5 ? 0 : 2;
+}
+
+export function byRelevance(a, b) {
+  const group = relevanceGroup(a);
+  const diff = group - relevanceGroup(b);
+  if (diff) return diff;
+  const byProb = group === 0 || group === 2 ? b.interest_prob - a.interest_prob : 0;
+  return byProb || (b.score ?? -1) - (a.score ?? -1) || b.id - a.id;
+}
+
 export function scoreRing(score, size = 56, stroke = 5) {
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;

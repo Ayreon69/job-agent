@@ -98,6 +98,12 @@ export function scorePill(score) {
   return `<span class="score-pill score-pill--${scoreTier(score)}" title="Score d'adéquation">${score ?? "–"}</span>`;
 }
 
+export function interestChip(o) {
+  if (o.user_verdict || o.interest_prob === null || o.interest_prob === undefined) return "";
+  const likely = o.interest_prob >= 0.5;
+  return `<span class="chip chip--interest${likely ? " is-likely" : ""}" title="Probabilité que l'offre t'intéresse, apprise sur tes avis (titre + score). Recalculée chaque jour.">Pertinence ${Math.round(o.interest_prob * 100)} %</span>`;
+}
+
 export function newDot(o) {
   return isNew(o) ? '<span class="new-dot" title="Nouvelle depuis ta dernière visite">Nouveau</span>' : "";
 }

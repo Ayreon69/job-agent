@@ -18,9 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import psycopg
 
 from db_fixture import temp_database
+from storage.db import init_db
 from storage.cleanup import find_stale_offers
 from storage.db import (
-    Job, archive_jobs, connect, mark_seen, refresh_job, save_analysis, set_job_status, set_scoring_summary,
+    Job, archive_jobs, connect, mark_seen, refresh_job, save_analysis, set_interest_probs, set_job_status, set_scoring_summary,
     set_user_verdict, upsert_job,
 )
 from storage.migrate_from_sqlite import import_offers, read_sqlite
@@ -181,9 +182,51 @@ def migration_cases() -> int:
     return failures
 
 
+def interest_cases() -> int:
+    failures = 0
+    with temp_database() as dsn, connect(dsn) as conn:
+        ids = []
+        for key in ("a", "b", "jugee", "archivee"):
+            ids.append(conn.execute(
+                "INSERT INTO jobs (source, source_id, url, title) VALUES ('jobup', %s, 'u', 't') RETURNING id", (key,)
+            ).fetchone()[0])
+        a, b, judged, archived = ids
+
+        def stored() -> dict[int, float]:
+            rows = conn.execute("SELECT id, interest_prob FROM jobs WHERE interest_prob IS NOT NULL").fetchall()
+            return {r[0]: round(r[1], 2) for r in rows}
+
+        set_interest_probs(conn, {a: 0.9, b: 0.2, judged: 0.7, archived: 0.6})
+        failures += check("interest_prob : écrite", stored(), {a: 0.9, b: 0.2, judged: 0.7, archived: 0.6})
+
+        set_interest_probs(conn, {a: 0.8})
+        failures += check("interest_prob : les absentes du lot repassent à NULL", stored(), {a: 0.8})
+        set_interest_probs(conn, {a: 0.8})
+        failures += check("interest_prob : idempotente", stored(), {a: 0.8})
+
+        conn.execute("UPDATE jobs SET user_verdict = 'interessante' WHERE id = %s", (judged,))
+        archive_jobs(conn, [archived])
+        written = set_interest_probs(conn, {a: 0.5, judged: 0.9, archived: 0.9})
+        failures += check("interest_prob : jamais sur une jugée ou une archivée", (written, stored()), (1, {a: 0.5}))
+
+        set_interest_probs(conn, {})
+        failures += check("interest_prob : lot vide, tout à NULL", stored(), {})
+
+    # A database created before the column existed, as Neon is until migrated.
+    with temp_database() as dsn:
+        with connect(dsn) as conn:
+            conn.execute("ALTER TABLE jobs DROP COLUMN interest_prob")
+            conn.execute("INSERT INTO jobs (source, source_id, url, title, score) VALUES ('jobup', 'old', 'u', 't', 71)")
+        init_db(dsn)
+        with connect(dsn) as conn:
+            row = conn.execute("SELECT score, interest_prob FROM jobs").fetchone()
+        failures += check("interest_prob : migration additive", row, (71, None))
+    return failures
+
+
 def main() -> None:
-    failures = upsert_cases() + analysis_cases() + cleanup_cases() + archive_cases() + migration_cases()
-    total = 4 + 3 + 1 + 4 + 4
+    failures = upsert_cases() + analysis_cases() + cleanup_cases() + archive_cases() + migration_cases() + interest_cases()
+    total = 4 + 3 + 1 + 4 + 4 + 6
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)

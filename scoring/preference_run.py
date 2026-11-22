@@ -3,10 +3,12 @@
 Usage:
     python -m scoring.preference_run
     python -m scoring.preference_run --out preference_report.md --top 60
+    python -m scoring.preference_run --write
 
-Read-only: it reads jobs, fits in memory, and writes a markdown file. It
-never updates a score, a verdict, or any table. Wiring the probability into
-the database or the dashboard is a separate, deliberate step.
+Read-only unless --write, which refits on the current verdicts and replaces
+jobs.interest_prob, never a score or a verdict. --write logs counts and
+nothing else: it runs in GitHub Actions, and the report (learned taste,
+ranking) is as private as the verdicts it comes from.
 """
 
 from __future__ import annotations
@@ -19,24 +21,30 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scoring.eval.metrics import ScoredOffer
-from scoring.preference import EvaluationResult, PreferenceModel, evaluate, trainable
-from storage.db import connect
+from scoring.preference import EvaluationResult, PreferenceModel, evaluate, rankable, trainable
+from storage.db import connect, set_interest_probs
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
 
-def load_offers() -> list[ScoredOffer]:
+def load_offers() -> tuple[list[ScoredOffer], set[int]]:
+    """(scored offers that are active or judged, ids of the active ones)."""
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, score, user_verdict, title, company, geography_zone "
+            "SELECT id, score, user_verdict, title, company, geography_zone, archived_at IS NULL "
             "FROM jobs WHERE score IS NOT NULL AND (archived_at IS NULL OR user_verdict IS NOT NULL) ORDER BY id"
         ).fetchall()
-    return [
-        ScoredOffer(id=r[0], score=r[1], verdict=r[2], title=r[3], company=r[4], geography_zone=r[5])
-        for r in rows
-        if r[1] is not None
+    offers = [
+        ScoredOffer(id=r[0], score=r[1], verdict=r[2], title=r[3], company=r[4], geography_zone=r[5]) for r in rows
     ]
+    return offers, {r[0] for r in rows if r[6]}
+
+
+def write_probabilities(model: PreferenceModel, targets: list[ScoredOffer]) -> int:
+    probs = dict(zip([o.id for o in targets], model.predict(targets)))
+    with connect() as conn:
+        return set_interest_probs(conn, probs)
 
 
 def _fmt(value: float | None) -> str:
@@ -96,16 +104,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate the preference layer and rank unjudged offers")
     parser.add_argument("--out", type=str, default=None, help="Optional path to write the markdown report")
     parser.add_argument("--top", type=int, default=40, help="Unjudged offers listed")
+    parser.add_argument("--write", action="store_true", help="Store the probabilities in jobs.interest_prob (no report)")
     args = parser.parse_args()
+    if args.write and args.out:
+        parser.error("--write ne produit pas de rapport : lancer --out séparément")
 
-    offers = load_offers()
+    offers, active_ids = load_offers()
     labeled = trainable(offers)
     logger.info("%d offres chargées, %d jugées exploitables pour l'entraînement", len(offers), len(labeled))
 
-    result = evaluate(labeled)
     model = PreferenceModel().fit(labeled)
+    unjudged = rankable(offers, active_ids)
+    if args.write:
+        logger.info("interest_prob écrite pour %d offres", write_probabilities(model, unjudged))
+        return
 
-    unjudged = [o for o in offers if o.verdict is None and o.geography_zone != "uae_gcc"]
+    result = evaluate(labeled)
     probs = model.predict(unjudged)
 
     report = "\n\n".join(

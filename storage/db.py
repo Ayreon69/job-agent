@@ -54,6 +54,11 @@ def _sql_values(values: tuple[str, ...]) -> str:
 # du temps. NULL = offre active. Revue par une collecte, elle redevient
 # active (upsert_job, refresh_job, mark_seen).
 #
+# interest_prob : P(intéressante) de scoring/preference.py, apprise sur les
+# verdicts et recalculée par `python -m scoring.preference_run --write`. NULL
+# hors offres actives, non jugées et dans une zone apprise. Dérivée des
+# verdicts : l'API ne la sert qu'au propriétaire.
+#
 # last_seen_at reste nullable : 16 lignes héritées de SQLite n'en ont pas
 # (insérées avant que upsert_job ne le renseigne, session 19), et les juger
 # sur scraped_at les ferait supprimer par storage.cleanup — décision laissée
@@ -82,6 +87,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     gaps_count integer,
     uncertain_count integer,
     archived_at timestamptz,
+    interest_prob real,
     UNIQUE (source, source_id)
 );
 
@@ -100,6 +106,7 @@ CREATE TABLE IF NOT EXISTS analyses (
 -- Bases créées avant l'archivage : CREATE TABLE IF NOT EXISTS ne touche pas
 -- une table existante, la colonne s'ajoute donc à part.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interest_prob real;
 """
 
 
@@ -328,6 +335,22 @@ def set_scoring_summary(
         "WHERE id = %s",
         (score, geography_zone, sector, gaps_count, uncertain_count, job_id),
     )
+
+
+def set_interest_probs(conn: psycopg.Connection, probs: dict[int, float]) -> int:
+    """Replace every stored interest_prob by `probs`; returns how many offers
+    got one. An offer judged or archived since the batch read it gets none."""
+    ids, values = list(probs.keys()), list(probs.values())
+    conn.execute(
+        "UPDATE jobs SET interest_prob = NULL WHERE interest_prob IS NOT NULL "
+        "AND (NOT id = ANY(%s::integer[]) OR user_verdict IS NOT NULL OR archived_at IS NOT NULL)",
+        (ids,),
+    )
+    return conn.execute(
+        "UPDATE jobs SET interest_prob = v.prob FROM unnest(%s::integer[], %s::real[]) AS v(job_id, prob) "
+        "WHERE jobs.id = v.job_id AND user_verdict IS NULL AND archived_at IS NULL",
+        (ids, values),
+    ).rowcount
 
 
 def _jsonb(value: dict | list | None) -> Jsonb | None:

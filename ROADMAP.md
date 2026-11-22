@@ -3309,9 +3309,9 @@ offres jugées sont intéressantes ; 378 des 540 rejets sont en Suisse romande
   logistique, entraînée sur les verdicts. Évaluation hors échantillon :
   validation croisée **0,893 → 0,961**, offres les plus récentes (modèle
   appris sur les anciennes) **0,892 → 0,951** ; à rappel 80 %, précision
-  51 % → 73 %. `scoring/preference_run.py` : rapport + classement des offres
-  non jugées, **lecture seule**. 7 tests (`tests/test_preference.py`).
-- Dépendance hors ligne dans `requirements-analysis.txt` (pas dans l'image).
+  46 % → 73 % (d'abord noté 51 % : le calcul coupait au milieu des scores
+  ex æquo, corrigé en session 24). `scoring/preference_run.py` : rapport +
+  classement des offres non jugées. 7 tests (`tests/test_preference.py`).
 
 **Pas fait (décisions à prendre) :**
 - Rien n'est écrit en base ni affiché au dashboard : il faudrait une colonne
@@ -3320,3 +3320,57 @@ offres jugées sont intéressantes ; 378 des 540 rejets sont en Suisse romande
   être sous-classé. À réentraîner à chaque lot de verdicts.
 - Pas de données `suisse_autre` : le modèle ne dit rien sur cette zone.
 - Piste non mesurée : plafonner le score quand `role_focus == "hors_data"`.
+
+---
+
+## Session 24 — la préférence branchée, pas encore déployée (2026-11-22)
+
+**Fait (branche `feat/scoring-eval`) :**
+- Colonne `jobs.interest_prob`, remplie par
+  `python -m scoring.preference_run --write` : offres actives, non jugées,
+  hors UAE. Ne touche ni score ni verdict. Étape finale de la CI, qui ne
+  journalise que des compteurs (logs Actions).
+- API : `interest_prob` servie au seul propriétaire.
+- Dashboard : « Trier » et « Offres » triées par pertinence, pastille
+  « Pertinence 87 % », tri « Score » toujours disponible.
+
+**Écarts au plan, et pourquoi :**
+- Le repli `score/100` était faux : 229 des 287 offres en attente sont aux
+  UAE, sans probabilité, et prenaient 50 des 60 premières places de
+  « Trier ». Tri par groupes à la place (`byRelevance`, `format.js`) :
+  P ≥ 50 %, puis sans probabilité par score, puis P < 50 %, puis jugées.
+- scikit-learn était déjà dans `docker/requirements-lock.txt` (dépendance de
+  sentence-transformers) : déclaré dans `requirements.txt`,
+  `requirements-analysis.txt` supprimé, aucune installation en plus en CI.
+- Pastille à côté du titre : la colonne des puces est masquée sous 1080 px.
+
+**Vérifié :**
+- Les 11 scripts de tests hors ligne, sur Postgres jetable. Pas lancés :
+  `test_generation.py` (lit Neon, appelle Mistral), `test_llm_retry_live.py`.
+- Dashboard sur données fictives : propriétaire, visiteur, 375/800/1280 px.
+- Le gain ne vient pas des republications : validation croisée groupée par
+  titre 0,958 ; offres récentes aux titres jamais vus (n=161) 0,908 → 0,949,
+  précision à rappel 80 % 45 % → 65 %.
+- Pas vérifié : effet du prompt « gap partiel » (session 23) sur de vraies
+  offres (aucun rejeu `scoring/eval/replay.py`), workflow CI réel.
+
+**Déploiement, dans cet ordre (rien n'est fait, Neon n'a pas la colonne) :**
+1. `python -c "from storage.db import init_db; init_db()"`, après accord.
+   Comptes offres / verdicts / analyses identiques avant et après.
+2. `python -m scoring.preference_run --write`, après accord.
+3. Fusion dans `master`. **Jamais avant 1** : Render redéploie au commit et
+   `/offers` échouerait sur la colonne absente. Même raison pour l'API
+   lancée en local depuis cette branche. Attention, `scraper.run`,
+   `storage.cleanup` et `orchestrator.run` appellent `init_db()` : lancés
+   depuis cette branche, ils migrent Neon.
+
+**Bug trouvé, pas corrigé (prioritaire) :**
+- `check_geography_rules` classe en `autre_france` la plupart des 81 offres
+  jobup de cette zone, qui sont en Suisse romande (Meyrin, Carouge, Pully,
+  Plan-les-Ouates, « Genf »...) : communes absentes des mots-clés. Le code
+  actuel donne le même résultat. Conséquences : règle de ton France (zéro
+  mobilité) appliquée à des offres suisses, priorité géographique perdue,
+  statistiques par zone faussées. Quelques cas ne sont pas suisses
+  (Aix-en-Provence, liste de villes US) : ne pas tout basculer sur la source.
+  À corriger, puis re-noter les offres touchées (écriture Neon + Mistral).
+- 2 offres stockées `suisse_romande` que le code actuel classe `rhone_alpes`.

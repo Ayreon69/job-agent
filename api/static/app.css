@@ -1770,6 +1770,9 @@ select option { background: var(--surface); color: var(--text); }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .score-pill--hot { color: #fff; } }
 
 /* stale shortlisted offers */
+.chip--interest { border: 1px solid var(--line); color: var(--muted); }
+.row__title .chip--interest { font-family: var(--font-body, inherit); font-size: 0.7rem; vertical-align: middle; margin-right: 0.3rem; }
+.chip--interest.is-likely { border-color: transparent; background: var(--yes-bg); color: var(--yes-2); }
 .chip--stale { background: var(--no-bg); color: var(--no-2); }
 .alert-strip {
   display: flex;

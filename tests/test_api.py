@@ -69,6 +69,17 @@ def main() -> None:
             failures += check("GET /owner sans jeton", client.get("/owner").json(), {"owner": False})
             failures += check("GET /owner avec le jeton", client.get("/owner", headers=OWNER).json(), {"owner": True})
 
+            with connect(dsn) as conn:
+                conn.execute("UPDATE jobs SET interest_prob = 0.75 WHERE id = %s", (job_id,))
+            bad_token = {"Authorization": "Bearer mauvais"}
+            failures += check("interest_prob : masquée au visiteur, liste et détail, même avec un mauvais jeton",
+                              (client.get("/offers").json()[0]["interest_prob"],
+                               client.get(f"/offers/{job_id}").json()["interest_prob"],
+                               client.get("/offers", headers=bad_token).json()[0]["interest_prob"]), (None, None, None))
+            failures += check("interest_prob : servie au propriétaire, liste et détail",
+                              (client.get("/offers", headers=OWNER).json()[0]["interest_prob"],
+                               client.get(f"/offers/{job_id}", headers=OWNER).json()["interest_prob"]), (0.75, 0.75))
+
             verdict = {"verdict": "interessante"}
             failures += check("verdict sans jeton : 401", client.post(f"/offers/{job_id}/verdict", json=verdict).status_code, 401)
             failures += check("verdict avec le jeton : 200", client.post(f"/offers/{job_id}/verdict", json=verdict, headers=OWNER).status_code, 200)
@@ -116,7 +127,7 @@ def main() -> None:
 
     failures += check("pool fermé à l'arrêt de l'application", db._pool, None)
 
-    total = 24
+    total = 26
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)

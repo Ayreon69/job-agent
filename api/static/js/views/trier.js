@@ -1,9 +1,9 @@
 // "Trier" — the swipe deck. Drag, buttons and arrow keys all go through the
 // same commit path, so the deck behaves identically whatever the input.
 
-import { esc, icon, scoreRing, companyOf, excerpt, plural, titleOf, VERDICT_META } from "../format.js";
+import { esc, icon, byRelevance, scoreRing, companyOf, excerpt, plural, titleOf, VERDICT_META } from "../format.js";
 import { store, pending, isNew, getDetail, setVerdict } from "../store.js";
-import { $, metaLine, zoneChip, sectorChip, newDot, dateLabel, showError, reducedMotion, toast, twinBadge } from "../ui.js";
+import { $, metaLine, zoneChip, sectorChip, interestChip, newDot, dateLabel, showError, reducedMotion, toast, twinBadge } from "../ui.js";
 
 const COMMIT_X = 120;
 const COMMIT_Y = 100;
@@ -65,7 +65,7 @@ function build() {
   const fresh = all.filter(isNew);
   if (scope === "new" && fresh.length === 0) scope = "all";
   const src = scope === "new" ? fresh : all;
-  queue = [...src].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  queue = [...src].sort(byRelevance);
   total = queue.length + done;
   $("#tr-scope", root).innerHTML = `
     <button type="button" class="seg__btn ${scope === "new" ? "is-on" : ""}" data-scope="new" ${fresh.length ? "" : "disabled"}>Nouveautés<span>${fresh.length}</span></button>
@@ -118,7 +118,7 @@ function card(o, depth) {
         <div class="card__ring">${scoreRing(o.score, 68, 6)}</div>
       </header>
       <p class="meta">${metaLine(o)}</p>
-      <div class="chips">${zoneChip(o.geography_zone)}${sectorChip(o.sector)}<span class="chip chip--ghost" title="${esc(d.title)}">${icon("i-clock")}${d.text}</span></div>
+      <div class="chips">${interestChip(o)}${zoneChip(o.geography_zone)}${sectorChip(o.sector)}<span class="chip chip--ghost" title="${esc(d.title)}">${icon("i-clock")}${d.text}</span></div>
       <div class="card__body"><div class="skeleton"><i></i><i></i><i></i></div></div>
       <footer class="card__foot">
         <span class="card__flags">

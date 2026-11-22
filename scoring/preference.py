@@ -58,6 +58,14 @@ def trainable(offers: list[ScoredOffer], excluded_zones: frozenset[str] = DEFAUL
     return [o for o in offers if o.verdict in (POSITIVE, NEGATIVE) and o.geography_zone not in excluded_zones]
 
 
+def rankable(
+    offers: list[ScoredOffer], active_ids: set[int], excluded_zones: frozenset[str] = DEFAULT_EXCLUDED_ZONES
+) -> list[ScoredOffer]:
+    """Offers that get a probability: active, not judged, in a learned zone.
+    A judged offer would get an in-sample, inflated value for nothing."""
+    return [o for o in offers if o.id in active_ids and o.verdict is None and o.geography_zone not in excluded_zones]
+
+
 class PreferenceModel:
     """P(interesting | title, LLM score), fit on the user's verdicts."""
 
@@ -144,7 +152,9 @@ class EvaluationResult:
 
 def precision_at_recall(scores: list[float], labels: list[int], target_recall: float) -> tuple[float, int]:
     """Read offers best-first until `target_recall` of the interesting ones
-    are covered; (precision of what was read, how many offers that took)."""
+    are covered; (precision of what was read, how many offers that took).
+    Tied scores are read together: the LLM reuses a few values (78, 88), and
+    cutting inside a tie would make the result depend on the input order."""
     total = sum(labels)
     if total == 0:
         raise ValueError("no positive label")
@@ -152,6 +162,8 @@ def precision_at_recall(scores: list[float], labels: list[int], target_recall: f
     found = 0
     for rank, i in enumerate(order, start=1):
         found += labels[i]
+        if rank < len(order) and scores[order[rank]] == scores[i]:
+            continue
         if found / total >= target_recall:
             return found / rank, rank
     return found / len(order), len(order)

@@ -125,3 +125,10 @@ jobs:
         env:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: python -m orchestrator.run --missing-scores --scoring-only --limit 40
+
+      - name: Recompute interest probabilities from the owner's verdicts
+        # Last, so a failure (too few verdicts) loses nothing upstream.
+        # scikit-learn is already in docker/requirements-lock.txt. --write
+        # logs counts only: these logs must not show the learned taste.
+        timeout-minutes: 5
+        run: python -m scoring.preference_run --write

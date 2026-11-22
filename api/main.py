@@ -201,7 +201,8 @@ def _published_at_sortable(raw: str | None) -> str | None:
 
 OFFER_COLUMNS = (
     "id, title, location, company, url, status, published_at, scraped_at, last_seen_at, user_verdict, "
-    "score, geography_zone, sector, gaps_count, uncertain_count, source, contract_type, salary, experience"
+    "score, geography_zone, sector, gaps_count, uncertain_count, source, contract_type, salary, experience, "
+    "interest_prob"
 )
 
 
@@ -215,6 +216,8 @@ def _summary_fields(row: dict, owner: bool) -> dict:
         "first_seen_at": _iso_utc(row["scraped_at"]), "last_seen_at": _iso_utc(row["last_seen_at"]),
         # The owner's own triage: never sent to a visitor.
         "user_verdict": row["user_verdict"] if owner else None, "source": row["source"],
+        # Learned from that triage, so just as private.
+        "interest_prob": row["interest_prob"] if owner else None,
         "contract_type": row["contract_type"], "salary": row["salary"], "experience": row["experience"],
     }
 
