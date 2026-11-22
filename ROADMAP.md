@@ -3292,3 +3292,31 @@ appels de scoring + 1 de génération chacune). Les 19 `echec` du 2026-11-10
 - Tests en CI ; Vercel avec cache CDN sur `/offers` ; modèle et version de
   prompt enregistrés avec chaque analyse ; « À la une » qui tient compte de
   la fraîcheur ; pagination des colonnes de la Sélection.
+
+---
+
+## Session 23 — couche de préférence (2026-11-22)
+
+**Constat :** le score LLM mesure l'adéquation de compétences, pas le type de
+poste que l'utilisateur lit ou rejette. AUC 0,89, mais à ≥ 70 seules 60 % des
+offres jugées sont intéressantes ; 378 des 540 rejets sont en Suisse romande
+(finance/audit, recherche pure, quant, fraude, hors métier noté 72-75).
+
+**Fait :**
+- `fix(scoring)` : une exigence partiellement couverte n'est plus classée en
+  gap entier (cas Power BI) : prompt de `scoring/agent.py`.
+- `scoring/preference.py` : TF-IDF du titre + score LLM, régression
+  logistique, entraînée sur les verdicts. Évaluation hors échantillon :
+  validation croisée **0,893 → 0,961**, offres les plus récentes (modèle
+  appris sur les anciennes) **0,892 → 0,951** ; à rappel 80 %, précision
+  51 % → 73 %. `scoring/preference_run.py` : rapport + classement des offres
+  non jugées, **lecture seule**. 7 tests (`tests/test_preference.py`).
+- Dépendance hors ligne dans `requirements-analysis.txt` (pas dans l'image).
+
+**Pas fait (décisions à prendre) :**
+- Rien n'est écrit en base ni affiché au dashboard : il faudrait une colonne
+  (ex. `interest_prob`) et un tri/badge côté API. Migration Neon à valider.
+- C'est un re-classement, pas un filtre : un type de poste jamais vu peut
+  être sous-classé. À réentraîner à chaque lot de verdicts.
+- Pas de données `suisse_autre` : le modèle ne dit rien sur cette zone.
+- Piste non mesurée : plafonner le score quand `role_focus == "hors_data"`.
