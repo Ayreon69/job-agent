@@ -875,7 +875,9 @@ en bout via des runs réels sur des offres synthétiques + réelles,
 
 ## 10. Décisions techniques et pourquoi
 
-Sélection des décisions les plus susceptibles de surprendre quelqu'un qui
+Les décisions sont désormais consignées une par une dans
+[`docs/adr/`](docs/adr/README.md) (contexte, options écartées,
+conséquences). Résumé des plus susceptibles de surprendre quelqu'un qui
 lit le code sans avoir lu tout `ROADMAP.md` :
 
 - **Environnement virtuel dédié (`job-agent/.venv`)** : `chromadb` et
@@ -1038,23 +1040,5 @@ docker compose up -d
 
 ## 14. Glossaire
 
-- **Chunk** — unité de découpage du profil candidat, une section
-  `## chunk: nom` dans `scoring/profile/*.md`, indexée individuellement
-  dans ChromaDB.
-- **Zone géographique** — une des 6 valeurs produites par
-  `check_geography_rules` : `suisse_romande`, `rhone_alpes`, `uae_gcc`,
-  `suisse_autre`, `autre_france`, `inconnu`.
-- **Flag incertain (`uncertain_flag`)** — signal produit quand aucun match
-  RAG fiable n'a été trouvé pour une exigence, distinct d'un **gap**
-  (compétence constatée absente). Un flag incertain ne veut pas dire
-  "compétence absente", mais "pas de preuve trouvée".
-- **Trace** — journal structuré (JSON) de chaque décision prise par un
-  agent (géographie, requêtes RAG avec distances, flags), produit à 3
-  niveaux (orchestrateur, scoring, génération) pour un audit complet a
-  posteriori.
-- **Seuil de bruit (`noise_threshold`)** — distance cosinus au-delà de
-  laquelle un résultat RAG est considéré comme non pertinent, calculée
-  dynamiquement (§5.3).
-- **Atome** — élément technique individuel constitutif d'une exigence
-  composite extraite par le LLM (ex. "ISO 13485" est un atome de la
-  compétence composite "gouvernance QMS (...)").
+Déplacé dans [`GLOSSARY.md`](GLOSSARY.md), à la racine : une seule source
+pour le vocabulaire du projet, avec les ambiguïtés encore ouvertes.

@@ -1,107 +1,59 @@
 # CLAUDE.md — Job Agent
 
-## Contexte du projet
+Agent de recherche d'emploi (scraping → scoring RAG → analyse de candidature),
+avec un double objectif : un outil réel **et** un projet d'apprentissage (RAG,
+agents, orchestration). **Expliquer les choix techniques** à chaque étape clé
+plutôt que livrer du code opaque.
 
-Agent de recherche d'emploi automatisé, construit comme projet d'apprentissage pratique
-sur RAG et architecture agentique (agents LLM, embeddings, orchestration), tout en servant
-un objectif réel : accélérer et fiabiliser la recherche d'emploi de l'utilisateur.
+Vocabulaire : `GLOSSARY.md` (employer ces mots dans ce sens exact). Pourquoi
+les décisions surprenantes : `docs/adr/` (le lire avant de modifier la zone
+concernée ; proposer un nouvel ADR sans l'écrire avant accord). Fonctionnement
+détaillé : `DOCUMENTATION.md`.
 
-Double objectif assumé :
-1. Outil fonctionnel qui scrape, score et prépare des candidatures pertinentes
-2. Vecteur d'apprentissage : chaque étape doit être comprise, pas juste fonctionnelle.
-   Expliquer les choix techniques (chunking, embeddings, seuils de similarité,
-   orchestration d'agent) à chaque étape clé plutôt que de livrer du code opaque qui marche.
+## Profil candidat
 
-## Profil utilisateur (contexte métier, à ne jamais réinventer)
+Data Analyst / Data Scientist, 3,5+ ans chez ECA Assurances (Lyon), Master
+Économétrie & Statistiques (ISFA Lyon 1), préavis 3 mois. Détail :
+`scoring/profile/*.md` (hors git), seule source de vérité. Ne rien réinventer.
+Cible : rôles IA appliquée (agents, LLM, RAG) en priorité, postes data
+classiques en plan de sécurité. Règles géographiques et de ton :
+`scoring/geography.py` et `scoring/profile/geography_rules.md`, appliquées,
+jamais réinventées.
 
-- Data Analyst / Data Scientist, 3,5+ ans chez ECA Assurances (Lyon)
-- Master Économétrie & Statistiques (Data Analytics & Risk Management), ISFA Lyon 1
-- Compétences clés : SQL, Python, Power BI, Snowflake, ML (churn recall 85%),
-  prototypage LLM (Mistral API), agentic coding (Claude Code, MCP servers)
-- Préavis : 3 mois
+## Règles non négociables
 
-## Règles de scoring et de ciblage (critiques — ne jamais s'en écarter)
+- Jamais de compétence inventée ou exagérée. Un gap est signalé, pas masqué.
+  Le score reflète un jugement honnête, pas une optimisation cosmétique.
+- Jamais de soumission automatique de candidature : rien n'envoie quoi que ce
+  soit à un système externe sans validation humaine.
+- Jamais de mention de mobilité en zone France, y compris en négation.
 
-Priorités géographiques et règles de ton par zone : définies dans
-`scoring/geography.py` et dans le profil indexé. L'agent les applique, il ne les
-réinvente pas.
+## Environnement et pièges
 
-Ouvert à tous les rôles data science / data analyse / ingénierie IA. Priorité actuelle :
-rôles orientés IA appliquée (agents, LLM, RAG) plutôt que reporting classique, mais
-sans exclure les postes data "classiques" traités comme plan de sécurité.
+- Toujours `.venv/Scripts/python.exe`, jamais le Python global (`chromadb` et
+  `mistralai` ont des dépendances `opentelemetry` incompatibles).
+- Tests hors ligne (Postgres jetable via `pgserver` ou `TEST_DATABASE_URL`) :
+  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference; do .venv/Scripts/python.exe tests/test_$t.py; done`
+  Ne pas lancer en routine `test_generation.py` (lit Neon, appelle Mistral) ni
+  `test_llm_retry_live.py` (consomme du quota).
+- `DATABASE_URL` pointe sur la **vraie base** (Neon). `scraper.run`,
+  `storage.cleanup` et `orchestrator.run` appellent `init_db()` et migrent donc
+  Neon, même lancés depuis une branche. **Toute écriture sur Neon et tout
+  appel Mistral en lot demandent l'accord de l'utilisateur.**
+- Render redéploie à chaque push sur `master`, et l'API n'appelle pas
+  `init_db()` : migrer la base **avant** de fusionner du code qui lit une
+  nouvelle colonne.
+- Mistral, tier gratuit : 2 requêtes par minute. Un batch est lent par nature.
+- `api/main.py` importe torch/chromadb **dans** les handlers : ne pas les
+  remonter en tête de fichier (ADR-008, mémoire Render).
 
-## Honnêteté — règle non négociable
+## Conventions
 
-- Jamais de fabrication ou d'exagération de compétences dans les analyses générées.
-- Si un gap de compétence existe (ex: gouvernance formelle des données, Monte Carlo,
-  CI/CD avancé), le signaler explicitement dans l'analyse plutôt que de le masquer.
-- Le scoring d'une offre doit refléter un jugement honnête, pas une optimisation
-  cosmétique du score. Le but est d'aider à la décision, pas de gonfler artificiellement
-  la pertinence d'une offre.
-
-## Stack technique
-
-| Composant | Techno | Statut |
-|---|---|---|
-| Scraping | Playwright | déjà maîtrisé |
-| Stockage | SQLite (puis Postgres si besoin de scaler) | déjà maîtrisé (SQL) |
-| Embeddings / retrieval | ChromaDB | nouveau — objectif d'apprentissage |
-| LLM | API Mistral ou Claude | déjà maîtrisé |
-| Orchestration agent | function calling + boucle simple, pas de framework lourd (pas de LangChain au départ) | nouveau |
-| API | FastAPI | nouveau |
-| Packaging | Docker | nouveau |
-| CI/CD | GitHub Actions | nouveau |
-
-Pas de RAG "full-context" façon chatbot Mistral existant : ici le RAG est délibérément
-implémenté avec vraie indexation vectorielle, c'est tout l'intérêt pédagogique du projet.
-
-## Structure du repo
-
-```
-job-agent/
-├── CLAUDE.md
-├── ROADMAP.md
-├── scraper/
-├── storage/
-├── scoring/
-│   ├── embeddings/
-│   └── profile/         # CV + critères indexés (source de vérité du profil)
-├── generation/
-├── api/
-├── tests/
-├── docker/
-└── .github/workflows/
-```
-
-## Conventions de code
-
-- Python 3.11+, typage explicite (type hints) partout
-- Un module = une responsabilité claire (scraping / scoring / génération / API séparés)
-- Gestion d'erreurs explicite (pas de try/except silencieux), logs clairs à chaque étape
-  du pipeline agentique pour pouvoir déboguer le raisonnement de l'agent
-- Tests unitaires minimum sur : parsing scraping, scoring, génération — avant de passer
-  à la session suivante
-- Commits atomiques, un par fonctionnalité livrée et testée
-
-## Méthode de travail (sessions)
-
-Le projet avance par sessions courtes avec un livrable testable à chaque fois. Ne pas
-générer plusieurs couches d'un coup sans validation intermédiaire. Ordre prévu :
-
-1. Scraper + stockage SQLite (offres réelles Hellowork, Linkedin)
-2. Indexation profil utilisateur dans ChromaDB
-3. Scoring d'une offre via agent (score + justification)
-4. Génération d'analyse de candidature (format markdown structuré)
-5. Wrapper FastAPI (endpoint `/analyze`)
-6. Dockerisation
-7. GitHub Actions (scraping programmé)
-
-Avant de passer à l'étape suivante : le livrable de l'étape en cours doit être testé et
-fonctionnel. Mettre à jour ROADMAP.md à la fin de chaque session pour garder le fil
-d'une session Claude Code à l'autre.
-
-## Ce que l'agent ne doit jamais faire
-
-- Ne jamais soumettre automatiquement une candidature sans validation humaine explicite
-- Ne jamais mélanger les règles de ciblage géographique (voir section scoring ci-dessus)
-- Ne jamais fabriquer de contenu factuel non présent dans le profil source
+- Type hints partout. Pas de `try/except` silencieux : erreurs explicites et
+  logs à chaque étape du pipeline, pour pouvoir relire le raisonnement de
+  l'agent.
+- Pas de framework agentique (LangChain…) : boucle Python simple (ADR-005).
+- Fonctionnalité non triviale : poser des questions numérotées avant de
+  coder. Correctif court et évident : le faire directement.
+- Commits atomiques, une fonctionnalité testée par commit. Mettre à jour
+  `ROADMAP.md` en fin de session.
