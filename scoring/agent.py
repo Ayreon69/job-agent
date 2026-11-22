@@ -418,6 +418,11 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         "Un match n'est possible QUE pour une compétence listée ci-dessous avec des chunks "
         "profil ; matched_chunk_summary reprend ce que disent ces chunks, avec leurs mots, "
         "rien d'autre. Sans chunk profil, pas de match. "
+        "Quand le profil couvre le cœur d'une compétence mais pas un détail précis de "
+        "l'exigence, sépare les deux : un match pour la partie couverte, un gap pour le "
+        "seul détail manquant, nommé précisément (ex: gap « refonte d'un modèle de données "
+        "existant », pas gap « Power BI »). La note d'un gap ne doit jamais contredire les "
+        "chunks : n'écris pas « aucun match » pour une compétence que les chunks documentent. "
         "Réponds en JSON strict avec les clés: score (entier 0-100), matches (liste "
         "d'objets avec EXACTEMENT les clés \"skill\" et \"matched_chunk_summary\", chaînes de "
         "caractères non vides), gaps (liste d'objets avec EXACTEMENT les clés \"skill\" et "
@@ -441,9 +446,12 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         if requirement_uncertain[skill]:
             if chunks:
                 context_parts.append(
-                    f"Compétence '{skill}' — AU MOINS UN élément constitutif n'a AUCUN match "
-                    "fiable dans le profil, malgré un match partiel sur d'autres éléments "
-                    "(gap potentiel, un maillon faible suffit — ne pas considérer comme acquis) :\n"
+                    f"Compétence '{skill}' — le profil couvre une partie de cette exigence "
+                    "(extraits ci-dessous), mais AU MOINS UN élément précis n'a AUCUN match "
+                    "fiable. Ne classe PAS toute la compétence en gap : ce que les extraits "
+                    "couvrent va dans matches ; seul l'élément précis non couvert va dans gaps, "
+                    "nommé explicitement (jamais le libellé entier de la compétence). Ne pas "
+                    "considérer l'élément manquant comme acquis :\n"
                     + "\n---\n".join(chunks)
                 )
             else:
