@@ -3404,10 +3404,27 @@ avec le nouveau code, toutes à raison : 79 jobup `autre_france` → romande,
 session 19), 1 offre multi-sites US → `inconnu`. 70 actives, 54 déjà
 jugées (52 rejetées), 16 en attente.
 
+**Écrit sur Neon, avec accord (sans `init_db()`, donc sans la colonne
+`interest_prob` de la session 24) :**
+- Zones des 82 offres corrigées en une transaction. Offres, verdicts et
+  analyses inchangés (1 088 / 770 / 625) ; plus aucune zone divergente.
+  Sauvegarde des lignes touchées gardée hors dépôt.
+- Les 16 actives en attente re-notées (pipeline complet, analyses
+  régénérées), toutes `analyse`, aucun échec. Toutes sont jobup, devenues
+  romandes : score moyen 70 → 76 (7 en hausse de 10 points ou plus, 1 en
+  baisse de 6), 59 → 70 gaps au total. Les 54 offres déjà jugées
+  gardent leur ancien score.
+
+**Trouvé, pas corrigé (prioritaire) :** 27 des 73 analyses en zone France
+(toutes antérieures à cette session, 26 en Rhône-Alpes) parlent de mobilité
+par la négative (« éviter toute mention de mobilité »), en violation de la
+règle. Le prompt l'interdit déjà (`generation/analysis.py`, règle 1) :
+Mistral ne la suit pas, et aucun contrôle ne relit le texte. Piste : un
+contrôle déterministe après génération (mots interdits en zone sans
+mobilité), avec une nouvelle tentative puis un échec explicite, puis
+régénérer les 27 analyses (Mistral).
+
 **Pas fait, accord requis :**
-- Neon garde les anciennes zones et les anciens scores : écrire les zones
-  corrigées (sans LLM), puis re-noter au moins les 16 offres actives en
-  attente (Mistral, ~2 appels par offre).
 - Effet réel de la consigne « zone neutre » sur les scores : non mesuré
   (rejeu `scoring/eval/replay.py` = appels Mistral).
 - Les règles de ton du profil (`geography_rules.md`, hors git, secret CI
