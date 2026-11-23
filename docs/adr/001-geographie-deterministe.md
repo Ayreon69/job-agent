@@ -1,7 +1,7 @@
 # ADR-001 — Géographie déterministe, hors RAG
 
 - **Statut** : Acceptée
-- **Date** : 2026-07-11 (session 3, complétée en sessions 11, 19 et 25)
+- **Date** : 2026-07-11 (session 3, complétée en sessions 11, 19, 25 et 26)
 
 ## Contexte
 
@@ -19,7 +19,10 @@ cantonale. Correspondance par **mot entier**. Depuis la session 25, la source
 de l'offre sert de dernier indice : une offre jobup (interrogé sur Genève, Vaud
 et Neuchâtel seulement) sans signal français ou étranger est romande. La zone
 est calculée une seule fois et consommée telle quelle par tous les modules en
-aval.
+aval. Depuis la session 26, la règle de ton est lue **par son id** selon la
+zone (`scoring/agent.py::ZONE_TO_TONE_CHUNK`), pour le scoring comme pour la
+génération. Jusque-là, une recherche sémantique sur le nom de la zone ne
+renvoyait jamais la règle romande ni la règle UAE.
 
 ## Options écartées
 

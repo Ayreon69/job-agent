@@ -36,7 +36,8 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from scoring.embeddings.index import get_noise_threshold, search_profile_with_scores
+from scoring.embeddings.parser import Chunk
+from scoring.embeddings.index import get_noise_threshold, get_profile_chunk, search_profile_with_scores
 from scoring.geography import GeographyVerdict, check_geography_rules
 from scoring.llm import call_llm_json
 
@@ -53,13 +54,31 @@ logger = logging.getLogger(__name__)
 # scoring.embeddings.build lancé à côté d'un process API long-vécu) doit se
 # refléter au prochain scoring sans redémarrage.
 
-ZONE_TO_QUERY = {
-    "rhone_alpes": "règle de ton pour une offre en Rhône-Alpes ou en France, mobilité",
-    "autre_france": "règle de ton pour une offre en France hors Rhône-Alpes, mobilité",
-    "suisse_romande": "règle de ton pour une offre en Suisse romande, mobilité conjoint",
-    "uae_gcc": "règle de ton pour une offre aux Émirats Arabes Unis ou dans le Golfe, mobilité",
-    "suisse_autre": "règle de ton pour une offre en Suisse alémanique ou italienne, mobilité",
+# Règle de ton par zone, lue par son id (session 26). Avant, une recherche
+# sémantique sur une requête par zone : elle ne renvoyait jamais la règle
+# romande ni la règle UAE (en base, 285 analyses romandes et 200 UAE écrites
+# sous la règle Suisse alémanique, 22 romandes sous la règle Lyon). La zone
+# est déjà déterministe (ADR-001) : chercher sa règle par similarité ne
+# pouvait qu'ajouter de l'erreur. "inconnu" n'a pas de règle.
+ZONE_TO_TONE_CHUNK = {
+    "rhone_alpes": "geography_rules::rule_lyon_no_mobility",
+    "autre_france": "geography_rules::rule_lyon_no_mobility",
+    "suisse_romande": "geography_rules::rule_switzerland_mobility",
+    "suisse_autre": "geography_rules::rule_switzerland_other_mobility",
+    "uae_gcc": "geography_rules::rule_uae_middle_east",
 }
+
+
+def fetch_tone_chunk(zone: str) -> Chunk | None:
+    """The zone's tone rule, or None for "inconnu". A zone mapped to a chunk
+    the index doesn't have is a broken profile: raise, never guess."""
+    chunk_id = ZONE_TO_TONE_CHUNK.get(zone)
+    if chunk_id is None:
+        return None
+    chunk = get_profile_chunk(chunk_id)
+    if chunk is None:
+        raise RuntimeError(f"Règle de ton {chunk_id!r} absente de l'index (zone={zone!r}) : reconstruire l'index ?")
+    return chunk
 
 
 @dataclass
@@ -141,26 +160,15 @@ def _validate_items(items: list, required_keys: set[str]) -> list[dict]:
 GEOGRAPHY_RULES_SOURCE = "geography_rules.md"
 
 
-def _fetch_geography_tone_chunks(trace: DecisionTrace, zone: str, noise_threshold: float) -> list[str]:
-    query = ZONE_TO_QUERY.get(zone)
-    if query is None:
+def _fetch_geography_tone_chunks(trace: DecisionTrace, zone: str) -> list[str]:
+    chunk = fetch_tone_chunk(zone)
+    if chunk is None:
         # zone == "inconnu": no tone rule applies, nothing to fetch.
         return []
-
-    results = search_profile_with_scores(query, n_results=3)
-    best_distance = min((dist for _c, dist in results), default=1.0)
-    conclusion = (
-        f"best_distance={best_distance:.4f}, "
-        f"{'ok' if best_distance <= noise_threshold else 'au-dessus du seuil de bruit'} "
-        f"(seuil={noise_threshold:.4f})"
-    )
-    trace.log_rag("geography_tone", query, 3, results, conclusion)
-
-    if best_distance > noise_threshold:
-        trace.flag_uncertain("ton_geographique")
-        return []
-
-    return [chunk.text for chunk, _dist in results]
+    # Kept under the "geography_tone" step so trace readers (replay.py) keep
+    # telling it apart from requirement searches. Distance 0: read by id.
+    trace.log_rag("geography_tone", f"id:{chunk.id}", 1, [(chunk, 0.0)], "lu par id selon la zone, sans recherche")
+    return [chunk.text]
 
 
 MAX_SKILLS = 10
@@ -385,7 +393,7 @@ def score_offer(
         trace.flag_uncertain("géographie")
 
     # 3. Chunks de ton géographique, via le nom de zone, pas le texte brut de l'offre.
-    tone_chunks = _fetch_geography_tone_chunks(trace, geo_verdict.zone, noise_threshold)
+    tone_chunks = _fetch_geography_tone_chunks(trace, geo_verdict.zone)
 
     # 4. Extraction des exigences clés de l'offre.
     requirements = _extract_requirements(title, description or "")

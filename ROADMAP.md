@@ -3435,3 +3435,44 @@ régénérer les 27 analyses (Mistral).
 - ADR-014 « zone neutre dans le score » proposé, pas écrit.
 - Les offres UAE ne seront plus revues par la collecte : `storage.cleanup`
   les archivera après 30 jours (archivées, pas supprimées, ADR-007).
+
+---
+
+## Session 26 — règles de ton lues par zone, règle mobilité reformulée (2026-11-23)
+
+**Bug trouvé en mesurant :** la règle de ton venait d'une recherche
+sémantique sur une phrase par zone. En base, les analyses n'ont jamais reçu
+la règle romande ni la règle UAE : 285 analyses romandes et 200 UAE écrites
+sous la règle Suisse alémanique, 22 romandes sous la règle Lyon. ADR-001
+écartait déjà le RAG pour la géographie, le code le faisait encore pour la
+règle.
+
+**Corrigé (branche `fix/geographie-zones`) :**
+- `ZONE_TO_TONE_CHUNK` et `fetch_tone_chunk` (`scoring/agent.py`), lecture
+  par id (`get_profile_chunk`, `scoring/embeddings/index.py`). Le scoring et
+  la génération lisent la même règle. Une règle absente de l'index lève une
+  erreur. Le scoring reçoit une règle au lieu de trois.
+- Trace : l'étape `geography_tone` reste (le rejeu s'en sert pour l'écarter),
+  requête `id:<chunk>`, distance 0.
+- 2 tests (`tests/test_scoring_grounding.py`, 8/8) : chaque zone connue a
+  sa règle dans le profil réel, zones de droits différents sur des règles
+  distinctes ; la bonne règle est demandée pour une offre romande, aucune
+  pour `inconnu`. Vérifié sur l'index local : chaque zone reçoit sa règle.
+
+**Règle mobilité reformulée, avec accord :** les analyses ne sont lues que
+par l'utilisateur. En zone France, l'analyse ne suggère jamais de mettre la
+mobilité en avant ; rappeler de ne pas en parler est permis (`CLAUDE.md`,
+`GLOSSARY.md`, `DOCUMENTATION.md`, `geography_rules.md`). Le prompt de
+génération et `tests/test_generation.py` visent toujours le silence total.
+Les 27 analyses France qui disent « éviter toute mention de mobilité » ne
+sont donc pas un défaut. Première reformulation de la règle : la règle Lyon
+tombait 3e de sa propre recherche (ancres « Rhône-Alpes », « zéro signal »
+retirées) ; remises, 1re à 0,279.
+
+**Pas fait :**
+- Secret CI `JOB_AGENT_PROFILE` à mettre à jour avec le profil reformulé
+  (par l'utilisateur).
+- Analyses déjà en base : écrites sous la mauvaise règle pour la Suisse
+  romande et les UAE. Pas régénérées (Mistral, plusieurs centaines d'offres).
+  Effet attendu faible : la règle romande ajoute surtout le conjoint
+  mentionnable.

@@ -240,6 +240,17 @@ def _chunk_from_result(id_: str, document: str, metadata: dict) -> Chunk:
     return Chunk(id=id_, source_file=metadata.get("source_file", ""), text=document, tags=tags)
 
 
+def get_profile_chunk(chunk_id: str) -> Chunk | None:
+    """Read one chunk by id (e.g. "geography_rules::rule_lyon_no_mobility"),
+    without any similarity search. None if the index doesn't have it."""
+    client = get_client()
+    collection = client.get_collection(COLLECTION_NAME, embedding_function=get_embedding_function())
+    results = collection.get(ids=[chunk_id])
+    if not results["ids"]:
+        return None
+    return _chunk_from_result(results["ids"][0], results["documents"][0], results["metadatas"][0])
+
+
 def search_profile(query: str, n_results: int = 3) -> list[Chunk]:
     """Return the top-N profile chunks most relevant to a query, by embedding similarity."""
     return [chunk for chunk, _distance in search_profile_with_scores(query, n_results=n_results)]

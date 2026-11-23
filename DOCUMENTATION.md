@@ -449,8 +449,9 @@ d'attente échouaient toutes (19 offres en `echec` dans le batch du 10/11).
 2. Appelle `check_geography_rules` — zone géographique déterminée avant
    tout appel RAG.
 3. Si zone `inconnu` : `flag_uncertain("géographie")` sans bloquer la suite.
-4. Recherche le chunk de règle de ton via le **nom de la zone**, jamais le
-   texte brut de localisation de l'offre.
+4. Lit la règle de ton de la zone **par son id** (`ZONE_TO_TONE_CHUNK`,
+   session 26), sans recherche sémantique ; aucune pour `inconnu`. Une
+   règle absente de l'index lève une erreur au lieu d'en deviner une autre.
 5. Demande au LLM d'extraire les exigences clés de l'offre (max 10, chacune
    avec un libellé composite d'affichage **et** ses éléments atomiques —
    voir encadré ci-dessous), et le **secteur d'activité** de l'offre/entreprise
@@ -597,9 +598,9 @@ d'entretien probables**, **Angle de candidature**.
 Points clés :
 - Ne recalcule **jamais** la géographie — consomme `result.geography_zone`
   tel quel.
-- Récupère le chunk de règle de ton via le même `ZONE_TO_QUERY` que le
-  scoring, pour que scoring et génération s'accordent sur la même règle
-  pour une même zone.
+- Lit la règle de ton par la même `fetch_tone_chunk` que le scoring, pour
+  que scoring et génération s'accordent sur la même règle pour une même
+  zone.
 - `web_search(company_name)` : **stub désactivé**, décision assumée pour ne
   jamais fabriquer de contexte entreprise non vérifié (règle d'honnêteté du
   CLAUDE.md). Appelé et tracé quand l'offre est jugée trop courte/générique
