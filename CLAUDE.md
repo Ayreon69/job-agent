@@ -26,7 +26,9 @@ jamais réinventées.
   Le score reflète un jugement honnête, pas une optimisation cosmétique.
 - Jamais de soumission automatique de candidature : rien n'envoie quoi que ce
   soit à un système externe sans validation humaine.
-- Jamais de mention de mobilité en zone France, y compris en négation.
+- En zone France, l'analyse ne suggère jamais de mettre la mobilité en
+  avant (relocalisation, international, conjoint). Rappeler de ne pas en
+  parler est permis : seul le candidat lit l'analyse (session 26).
 
 ## Environnement et pièges
 

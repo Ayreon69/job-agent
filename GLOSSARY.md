@@ -115,9 +115,10 @@ voir `DOCUMENTATION.md`.
   pas dans le score depuis la session 25 : la zone y est neutre.
 - **Règle de ton** — chunk de `geography_rules.md` qui dit comment parler
   d'une zone. N'est **jamais** une preuve de compétence.
-- **Signal de mobilité** (`mobility_signal_allowed`) — droit de mentionner la
-  mobilité ou la relocalisation dans l'analyse. Interdit en France, **y
-  compris en négation**.
+- **Signal de mobilité** (`mobility_signal_allowed`) — droit de suggérer de
+  mettre en avant la mobilité ou la relocalisation dans la candidature.
+  Interdit en France ; un rappel de ne pas en parler y reste permis, car
+  seul le candidat lit l'analyse (session 26).
 
 ## Pipeline
 

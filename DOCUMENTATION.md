@@ -608,11 +608,13 @@ Points clés :
   constatée absente) d'un **flag incertain** (aucun match RAG fiable, ce
   qui n'est pas la même chose qu'une absence confirmée) — cette nuance doit
   survivre jusqu'au texte généré, jamais diluée.
-- **Interdiction stricte de toute mention de mobilité** (y compris en
-  négation — "sans nécessité de mobilité" viole la règle autant que
-  l'affirmer) quand la zone l'impose. Un bug réel a montré que le LLM
-  pouvait nier la mobilité au lieu de simplement se taire dessus ; le
-  prompt interdit désormais le mot et ses synonymes sous toute forme.
+- **Mobilité en zone France** : l'analyse ne doit jamais suggérer de
+  mettre la mobilité en avant dans la candidature. Le prompt vise plus
+  strict, le silence total (le mot et ses synonymes interdits sous toute
+  forme), et `tests/test_generation.py` contrôle ce silence : marge de
+  sécurité. Une négation (« éviter toute mention de mobilité ») n'est plus
+  une violation depuis la session 26 : seul le candidat lit l'analyse,
+  rien ne part chez un recruteur.
 - **Sortie structurée sans second appel LLM** (`StructuredAnalysis`,
   correctif post-session 9) : `matches`/`gaps`/`uncertain_flags` sont
   reconstruits **en Python** directement depuis `ScoringResult`, pas
@@ -759,7 +761,8 @@ elles ne sont jamais réinventées ailleurs dans le code :
   UAE 5). Les Émirats ne sont plus collectés (`scraper/linkedin.py`,
   `UAE_LOCATIONS`), mais les offres déjà en base restent.
 - **Séparation stricte du signal de mobilité par géographie** :
-  - Lyon/France : zéro mention, y compris en négation.
+  - Lyon/France : jamais de mobilité suggérée dans la candidature (un
+    rappel de ne pas en parler est permis).
   - Suisse : mobilité personnelle mentionnable.
   - UAE/Moyen-Orient : ouverture à la relocalisation explicite et assumée.
   Implémentée dans `scoring/profile/geography_rules.md` (règles de ton) et
