@@ -11,6 +11,9 @@ Outcomes, and what they mean for the candidature (apply/submit/run.py):
   - envoyee: sent, with a proof (confirmation detected + capture).
   - a_completer: stopped before sending (CAPTCHA, account required,
     out-of-profile question, form not understood); the candidate finishes.
+  - questions: stopped on questions the profile does not settle (rule 8),
+    nothing sent; the candidature stays validee and the questions go to
+    Telegram; the candidate's answers resume the run.
   - incertain: the final click was made but no confirmation came: maybe
     sent, maybe not. The candidature becomes a_completer with that reason
     and is never retried automatically (it could apply twice).
@@ -24,7 +27,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal, Protocol
 
-Outcome = Literal["essai", "envoyee", "a_completer", "incertain"]
+Outcome = Literal["essai", "envoyee", "a_completer", "incertain", "questions"]
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,7 @@ class SubmissionInput:
     letter_text: str
     candidate: Candidate
     captures_dir: Path       # applications/<job_id>/captures/
+    zone: str = "rhone_alpes"  # the offer's geography_zone (address, tone)
     answers: dict[str, str] = field(default_factory=dict)  # earlier answers of the candidate (rule 8)
 
 
@@ -66,6 +70,10 @@ class SubmissionResult:
     captures: list[Path] = field(default_factory=list)
     proof: dict | None = None
     question: str | None = None   # rule 8: what to ask the candidate
+    questions: list[dict] = field(default_factory=list)   # [{question, options}] still to answer
+    answers: dict | None = None   # how each question was answered, and from what
+    retryable: bool = True        # a_completer: may the candidate relaunch it? False when a rerun cannot
+                                  # help or could send twice (e.g. the site already shows it sent)
 
     def to_trace(self) -> dict:
         """JSON for applications.trace (paths relative to the dossier)."""

@@ -945,6 +945,8 @@ candidat (`applications.trace`).
 |---|---|
 | `run.py` | Garde-fous, choix du soumetteur, mode, enregistrement. `python -m apply.submit.run --job-id N [--essai]`. |
 | `hellowork.py` | Formulaire de candidature HelloWork, session connectée. |
+| `jobup.py` | Formulaire de candidature jobup.ch (offres sans lien externe), session connectée. |
+| `answers.py` | Réponses aux questions d'un formulaire : candidat, mémoire commune, profil cité et contrôlé, sinon question sur Telegram. |
 | `browser.py` | Chrome installé, un profil par site dans `applications/.navigateur/<site>/` (hors git). |
 | `login.py` | `python -m apply.submit.login hellowork` : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
 
@@ -963,6 +965,17 @@ refusé), `a_completer` (bloqué avant l'envoi), `incertain` (clic fait, pas
 de confirmation) qui devient `a_completer` avec la raison et n'est **jamais**
 relancé, pour ne pas postuler deux fois.
 
+**Resoumission.** Un `a_completer` laissé par un soumetteur **avant** son
+clic final (CV non pris, session expirée, champ inconnu…) peut repasser au
+soumetteur, une fois la cause corrigée : bouton « 🔁 Resoumettre » sous le
+compte rendu, ou `/soumettre <offre>`. `retry_blocker` (storage) décide :
+dernier passage = `soumission_a_completer` en réel, fichiers toujours ceux
+validés, pas exclu par le soumetteur (`retryable=False`, par exemple jobup
+qui affiche déjà la candidature envoyée). Jamais après un envoi incertain.
+La candidature repasse `validee` (événement `resoumission`, avec le geste
+et la raison précédente) puis le soumetteur tourne, avec tous ses
+garde-fous.
+
 **HelloWork.** Sans connexion, le formulaire crée un compte (case CGU puis
 code par mail) : jamais fait, vu comme « session expirée » → `a_completer`.
 Connecté : prénom, nom, email pré-remplis par le compte (comparés au
@@ -975,6 +988,36 @@ vaut acceptation des CGU HelloWork. CAPTCHA, champ obligatoire inconnu
 normalement pour la connexion : un navigateur piloté s'annonce comme
 automatisé et les pages de connexion le refusent ; masquer ce signal serait
 contourner un contrôle anti-robot.
+
+**jobup.** Le formulaire (`/fr/application/create/<uuid>/`) se décrit
+lui-même dans l'état React de la page (`application/definition`) : champs,
+obligatoires, questions oui/non de l'employeur. `read_form` le lit ; un
+champ obligatoire inconnu → `a_completer`. Le compte fournit identité,
+permis de travail et disponibilité : un écart de téléphone ou un permis
+vide → `a_completer`, jamais deviné. Code postal pris selon la zone de
+l'offre. Lettre limitée à 2500 caractères. En essai, le CV du compte reste
+en place ; en réel, il est remplacé par `CV_Prenom_Nom.pdf`. « Continuer »
+mène à la page de relecture (brouillon côté jobup, rien d'envoyé) : l'essai
+va jusque-là et capture, puis s'arrête avant « Envoyer la candidature ».
+Si jobup affiche déjà « Candidature envoyée » pour l'offre (envoi fait
+depuis le compte, hors agent) : `a_completer` avec cette raison, jamais
+`envoyee` (la preuve n'est pas celle du soumetteur) ; le candidat vérifie
+et marque l'envoi lui-même.
+
+**Questions du formulaire** (règle 8, `answers.py`). Pour chaque question :
+réponse donnée par le candidat pour cette candidature
+(`applications.answers`), sinon mémoire commune
+(`scoring/profile/answers.yaml`, hors git, même question vue ailleurs),
+sinon `claude -p` propose une option **en citant mot pour mot** un chunk du
+profil. Python vérifie la citation (présente dans le chunk, liée à la
+question) ; refuse toute réponse du modèle à une question de situation
+personnelle (résidence, permis, salaire, disponibilité, mobilité) ; et
+n'accepte un « Oui » que si la question passe `apply/check.py` (un outil
+absent du profil ou non « maîtrisé » ne passe pas). Le reste devient
+l'issue `questions` : statut inchangé, événement `questions_posees`, une
+question par message Telegram avec ses options en boutons. Chaque réponse
+est gardée (`reponse_candidat`, mémoire commune) ; la dernière relance le
+soumetteur dans le même mode.
 
 **Bot.** La notification dit d'avance ce que fera ✅ (essai, envoi réel, ou
 envoi à la main). Après ✅ confirmé, la soumission part dans un fil à part ;

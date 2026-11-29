@@ -248,7 +248,14 @@ def record_submission(conn: psycopg.Connection, job_id: int, *, submitter: str, 
     outcome = result["outcome"]
     fields = {"soumetteur": submitter, "mode": "essai" if dry_run else "reel", "files_hash": files_hash, **result}
     with conn.cursor(row_factory=dict_row) as cur:
-        if dry_run:
+        if outcome == "questions":
+            # Nothing sent: still validee, the answers resume the run.
+            return cur.execute(
+                "UPDATE applications SET notes = %s, trace = trace || %s, updated_at = now() WHERE job_id = %s "
+                "RETURNING *", (result["reason"], _event("questions_posees", **fields), job_id)).fetchone()
+        if dry_run and outcome != "incertain":
+            # A trial that may have sent (« incertain ») is recorded like a
+            # real one: never left validee, never retried.
             return cur.execute(
                 "UPDATE applications SET trace = trace || %s, updated_at = now() WHERE job_id = %s RETURNING *",
                 (_event("essai_soumission", **fields), job_id)).fetchone()
@@ -268,6 +275,74 @@ def record_submission(conn: psycopg.Connection, job_id: int, *, submitter: str, 
                 "WHERE job_id = %s RETURNING *",
                 (note, _event("soumission_" + outcome, **fields), job_id)).fetchone()
     raise ValueError(f"issue de soumission inattendue en mode réel : {outcome!r}")
+
+
+SUBMISSION_EVENTS = ("questions_posees", "essai_soumission", "envoi_soumetteur", "soumission_a_completer",
+                     "soumission_incertain")
+
+
+def _last_submission(app: dict) -> dict | None:
+    return next((e for e in reversed(app.get("trace") or []) if e.get("event") in SUBMISSION_EVENTS), None)
+
+
+def pending_questions(app: dict) -> list[dict]:
+    """The questions of the last stop on questions ([{question, options}]),
+    an empty list if the last submission did not stop on questions."""
+    last = _last_submission(app)
+    return list(last.get("questions") or []) if last and last["event"] == "questions_posees" else []
+
+
+def retry_blocker(app: dict) -> str | None:
+    """Why this candidature cannot be resubmitted; None if it can. Only a
+    submitter's stop BEFORE the final click, in real mode, on the files
+    still validated: never after an uncertain send (it may have left),
+    never when the submitter excluded it (the site already shows it sent)."""
+    if app["status"] != "a_completer":
+        return f"statut {app['status']} : seule une candidature à compléter se resoumet"
+    last = _last_submission(app)
+    if last is None or last["event"] == "soumission_incertain":
+        return ("envoi incertain : jamais resoumis, vérifier sur le site" if last
+                else "pas laissée à compléter par un soumetteur")
+    if last["event"] != "soumission_a_completer":
+        return "pas laissée à compléter par un soumetteur"
+    if last.get("retryable") is False:
+        return f"exclue par le soumetteur : {last.get('reason')}"
+    if not (app["files_hash"] and app["files_hash"] == app["approved_hash"] == last.get("files_hash")):
+        return "le dossier a changé depuis la validation"
+    return None
+
+
+def reopen_for_retry(conn: psycopg.Connection, job_id: int, *, via: str) -> dict:
+    """Back to validee for a new submitter run, on the candidate's explicit
+    gesture (🔁 or /soumettre), traced as `resoumission`. The validated files
+    are unchanged (retry_blocker checks it): the original validation holds."""
+    current = get_application(conn, job_id)
+    if current is None:
+        raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
+    if (why := retry_blocker(current)) is not None:
+        raise ApplicationConflict(f"candidature {job_id} non resoumissible : {why}")
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(
+            "UPDATE applications SET status = 'validee', notes = NULL, trace = trace || %s, updated_at = now() "
+            "WHERE job_id = %s AND status = 'a_completer' RETURNING *",
+            (_event("resoumission", via=via, raison_precedente=current["notes"]), job_id)).fetchone()
+    if row is None:
+        raise ApplicationConflict(f"candidature {job_id} modifiée entre-temps")
+    return row
+
+
+def save_answer(conn: psycopg.Connection, job_id: int, *, key: str, question: str, answer: str, via: str) -> dict:
+    """The candidate's answer to a question a submitter asked (rule 8),
+    kept in applications.answers ({key: answer}) and traced."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(
+            "UPDATE applications SET answers = answers || %s, trace = trace || %s, updated_at = now() "
+            "WHERE job_id = %s RETURNING *",
+            (Jsonb({key: answer}), _event("reponse_candidat", via=via, question=question, reponse=answer), job_id),
+        ).fetchone()
+    if row is None:
+        raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
+    return row
 
 
 def submissions_today(conn: psycopg.Connection) -> int:

@@ -313,13 +313,250 @@ def test_hellowork() -> None:
     check("nom du CV téléversé", cv_upload_name(Candidate("Zoé Anne", "D'Arc", "", "")), "CV_Zoe_Anne_D_Arc.pdf")
 
 
+def test_jobup_form() -> None:
+    from apply.identity import load_identity
+    from apply.submit.jobup import JobupSubmitter, digits, offer_uuid, read_form, zip_code
+
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+    form = read_form((fixtures / "jobup_apply" / "formulaire.html").read_text(encoding="utf-8"))
+    check("jobup : description du formulaire lue (champs, questions, un seul CV)",
+          (sorted(form.fields)[:4], len(form.requirements), form.unknown_required, form.cv_slots()),
+          (["availability", "documents", "email", "firstname"], 3, [], 1))
+    check("jobup : page sans description → None", read_form((fixtures / "hellowork_apply" / "form_connecte.html")
+                                                             .read_text(encoding="utf-8")), None)
+    uuid = "00000000-0000-4000-8000-000000000000"
+    check("jobup : reconnaît une offre, pas un lien externe", [JobupSubmitter().can_handle(u) for u in (
+        f"https://www.jobup.ch/fr/emplois/detail/{uuid}/", f"https://www.jobup.ch/en/jobs/detail/{uuid}",
+        "https://jobdb.softgarden.de/x")], [True, True, False])
+    check("jobup : uuid de l'offre", offer_uuid(f"https://www.jobup.ch/fr/emplois/detail/{uuid}/"), uuid)
+    example = load_identity(Path(__file__).resolve().parent.parent / "apply" / "identity.example.yaml")
+    check("code postal selon la zone", (zip_code(example, "suisse_romande"), zip_code(example, "rhone_alpes")),
+          ("1200", "69000"))
+    check("téléphone : +33 6… = 06…", digits("+33 6 12 34 56 78") == digits("06 12 34 56 78"), True)
+
+
+def test_answers(tmp: Path) -> None:
+    from apply.profile import Profile
+    from apply.submit.answers import AnswerMemory, Question, answer_questions, norm
+    from scoring.embeddings.parser import Chunk
+
+    profile = Profile(facts=[
+        Chunk("skills::skills_maitrisees_data", "skills.md", "Compétences maîtrisées : SQL, Python, Power BI.",
+              ["maîtrisé"]),
+        Chunk("constraints::education", "constraints.md", "Master Économétrie et Statistiques, ISFA Lyon 1.", []),
+    ], tone_rules={})
+    q_python, q_tableau, q_master, q_home, q_mem = (
+        Question("Bonne maîtrise de SQL et Python", ("Oui", "Non")),
+        Question("Bonne maîtrise de Tableau Desktop et Python", ("Oui", "Non")),
+        Question("Formation supérieure en statistiques (Master) ?", ("Oui", "Non")),
+        Question("Résidence en Suisse obligatoire", ("Oui", "Non")),
+        Question("Permis de conduire", ("Oui", "Non")))
+    memory = AnswerMemory(tmp / "answers.yaml")
+    memory.put(q_mem, "Oui", 1, __import__("datetime").date(2026, 11, 29))
+    check("mémoire : relue depuis le fichier", AnswerMemory(tmp / "answers.yaml").get(
+        Question("permis de conduire ?", ("Oui", "Non"))), "Oui")
+    calls = []
+
+    def runner(system, prompt, schema, model, effort):
+        calls.append(prompt)
+        skills = "Compétences maîtrisées : SQL, Python, Power BI."
+        # The model only sees the questions left: Tableau, Master, Résidence.
+        return {"structured_output": {"answers": [
+            {"index": 0, "value": "Oui", "chunk_id": "skills::skills_maitrisees_data", "quote": skills},
+            {"index": 1, "value": "Oui", "chunk_id": "constraints::education",
+             "quote": "Master Économétrie et Statistiques"},
+            {"index": 2, "value": "Oui", "chunk_id": "constraints::education",
+             "quote": "Master Économétrie et Statistiques"}]}}
+
+    res = answer_questions([q_python, q_tableau, q_master, q_home, q_mem], profile=profile, zone="suisse_romande",
+                           offer_title="Data Analyst", given={norm("Bonne maîtrise de SQL et Python"): "Non"},
+                           memory=memory, runner=runner)
+    by = {a.question.text: (a.value, a.source) for a in res.answered}
+    check("réponse du candidat prioritaire sur le modèle", by[q_python.text], ("Non", "candidature"))
+    check("mémoire commune réutilisée", by[q_mem.text], ("Oui", "memoire"))
+    check("profil cité et vérifié → réponse retenue", by[q_master.text], ("Oui", "profil:constraints::education"))
+    check("« Oui » sur un outil absent du profil → question au candidat",
+          [q.text for q in res.missing], [q_tableau.text, q_home.text])
+    check("modèle appelé une fois, sans les questions déjà répondues",
+          (len(calls), "SQL et Python" in calls[0], "Permis" in calls[0]), (1, False, False))
+
+
+def test_questions_flow(dsn: str, folder: Path) -> None:
+    from apply.submit.answers import AnswerMemory
+    from storage.applications import pending_questions
+
+    class Asking(FakeSubmitter):
+        name = "faux"
+
+        def submit(self, application, dry_run):
+            self.calls.append((application, dry_run))
+            asked = [{"question": "Résidence en Suisse obligatoire", "options": ["Oui", "Non"]},
+                     {"question": "Permis B ?", "options": ["Oui", "Non"]}]
+            from apply.submit.answers import norm
+            missing = [q for q in asked if norm(q["question"]) not in application.answers]
+            if missing:
+                return SubmissionResult("questions", f"{len(missing)} question(s)", questions=missing)
+            return SubmissionResult("essai", "rempli", filled=[FieldFill("q", application.answers[norm(
+                asked[0]["question"])], "candidature")])
+
+    asking = Asking()
+    common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
+    tg = FakeTelegram()
+    bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
+              lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
+              submit=lambda job_id: submit_application(job_id, submitters=[asking], **common),
+              submit_mode=lambda app: submit_mode(app, [asking]), answer_memory=AnswerMemory(folder / "mem.yaml"))
+    with connect(dsn) as conn:
+        a = _job(conn, "q1", "Data Analyst Genève")
+        _validated(conn, folder, a)
+    bot._on_message({"text": f"/soumettre {a}", "chat": {"id": OWNER}, "from": {"id": OWNER}})
+    bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    check("questions : rien envoyé, reste validee, questions tracées", (row["status"], row["trace"][-1]["event"],
+          len(pending_questions(row))), ("validee", "questions_posees", 2))
+    buttons = [c[1][1] for c in tg.calls if c[0] == "message" and c[1][1]]
+    check("une question par message, options en boutons", [[b["text"] for b in k["inline_keyboard"][0]]
+                                                           for k in buttons], [["Oui", "Non"], ["Oui", "Non"]])
+    first, second = buttons[0]["inline_keyboard"][0][1]["callback_data"], buttons[1]["inline_keyboard"][0][0][
+        "callback_data"]
+    click = lambda data: bot.handle({"update_id": 9, "callback_query": {
+        "id": "cb", "data": data, "from": {"id": OWNER}, "message": {"message_id": 7, "chat": {"id": OWNER}}}})
+    tg.calls.clear()
+    click(first)
+    check("première réponse : enregistrée, pas encore de reprise", (len(asking.calls), "Toutes les réponses"
+          in " ".join(str(c) for c in tg.calls)), (1, False))
+    click(second)
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    check("toutes répondues → reprise automatique avec les réponses", (len(asking.calls), row["trace"][-1]["event"],
+          row["trace"][-1]["filled"][0]["value"]), (2, "essai_soumission", "Non"))
+    check("réponses gardées en mémoire commune", AnswerMemory(folder / "mem.yaml").data != {}, True)
+    tg.calls.clear()
+    click(first)
+    check("bouton d'une question déjà close : périmé", tg.calls[-1][1][0], "Question périmée.")
+
+
+def test_retry(dsn: str, folder: Path) -> None:
+    from storage.applications import reopen_for_retry, retry_blocker
+
+    class Scripted(FakeSubmitter):
+        """Returns the scripted results in order."""
+        def __init__(self) -> None:
+            super().__init__()
+            self.results: list[SubmissionResult] = []
+
+        def submit(self, application, dry_run):
+            self.calls.append((application, dry_run))
+            return self.results.pop(0)
+
+    sub = Scripted()
+    common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
+    tg = FakeTelegram()
+    bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
+              lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
+              submit=lambda job_id: submit_application(job_id, submitters=[sub], **common),
+              submit_mode=lambda app: submit_mode(app, [sub]))
+    os.environ["SUBMIT_REAL"] = "faux"
+    say = lambda text: bot.handle({"update_id": 5, "message": {"text": text, "chat": {"id": OWNER},
+                                                               "from": {"id": OWNER}}})
+    with connect(dsn) as conn:
+        a = _job(conn, "rl1", "Data Analyst relance")
+        h = _validated(conn, folder, a)
+        check("resoumission : une candidature validée ne se resoumet pas", "statut validee" in retry_blocker(
+            get_application(conn, a)), True)
+
+    # 1. Stopped before the final click → 🔁 offered; the click resubmits.
+    sub.results = [SubmissionResult("a_completer", "CV non pris"),
+                   SubmissionResult("envoyee", "confirmé", proof={"confirmation": "envoyée", "capture": "x.png"})]
+    say(f"/soumettre {a}")
+    bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    keyboards = [c[1][1] for c in tg.calls if c[0] == "message" and c[1][1]]
+    check("arrêt avant envoi : bouton 🔁 sous le compte rendu",
+          [b["text"] for k in keyboards for row in k["inline_keyboard"] for b in row], ["🔁 Resoumettre"])
+    tg.calls.clear()
+    bot.handle({"update_id": 6, "callback_query": {
+        "id": "cb", "data": messages.callback("rl", a, h), "from": {"id": OWNER},
+        "message": {"message_id": 3, "chat": {"id": OWNER}}}})
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    events = [e["event"] for e in row["trace"]]
+    check("🔁 : remise en validee tracée, soumetteur repassé",
+          (events[-2:], row["trace"][-2]["via"], len(sub.calls), row["status"]),
+          (["resoumission", "envoi_soumetteur"], "telegram", 2, "envoyee"))
+
+    # 2. /soumettre on a stopped candidature = the same gesture.
+    with connect(dsn) as conn:
+        b = _job(conn, "rl2", "Data Analyst relance 2")
+        _validated(conn, folder, b)
+    sub.results = [SubmissionResult("a_completer", "session expirée"), SubmissionResult("a_completer", "encore")]
+    say(f"/soumettre {b}")
+    bot.wait_submissions(30)
+    bot.tick()
+    say(f"/soumettre {b}")
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, b)
+    check("/soumettre sur à compléter : resoumission tracée", ([e["event"] for e in row["trace"]][-2:],
+                                                         row["trace"][-2]["via"], row["status"]),
+          (["resoumission", "soumission_a_completer"], "telegram:/soumettre", "a_completer"))
+
+    # 3. Never after an uncertain send, never when the submitter excluded it.
+    with connect(dsn) as conn:
+        c = _job(conn, "rl3", "Data Analyst incertain")
+        _validated(conn, folder, c)
+        d = _job(conn, "rl4", "Data Analyst déjà envoyée")
+        _validated(conn, folder, d)
+    sub.results = [SubmissionResult("incertain", "clic sans confirmation"),
+                   SubmissionResult("a_completer", "le site l'affiche déjà envoyée", retryable=False)]
+    for job in (c, d):
+        say(f"/soumettre {job}")
+        bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    check("incertain ou exclu : pas de bouton 🔁", [c_[1][1] for c_ in tg.calls if c_[0] == "message"],
+          [None, None])
+    tg.calls.clear()
+    say(f"/soumettre {c}")
+    say(f"/soumettre {d}")
+    check("/soumettre refusé, raison dite, rien lancé",
+          (["incertain" in m[1][0] for m in tg.calls], ["exclue" in m[1][0] for m in tg.calls], len(sub.calls)),
+          ([True, False], [False, True], 6))
+    with connect(dsn) as conn:
+        try:
+            reopen_for_retry(conn, c, via="test")
+            refused = False
+        except ApplicationConflict:
+            refused = True
+        check("storage : envoi incertain jamais remis en validee", (refused, get_application(conn, c)["status"]),
+              (True, "a_completer"))
+        conn.execute("UPDATE applications SET files_hash = 'autre' WHERE job_id = %s", (b,))
+        check("dossier changé depuis la validation : pas de resoumission",
+              "dossier a changé" in retry_blocker(get_application(conn, b)), True)
+    os.environ.pop("SUBMIT_REAL")
+
+
 def main() -> None:
     test_pure()
     test_hellowork()
+    test_jobup_form()
+    with tempfile.TemporaryDirectory() as tmp:
+        test_answers(Path(tmp))
     with temp_database() as dsn, tempfile.TemporaryDirectory() as tmp:
         test_storage(dsn, Path(tmp))
         test_run(dsn, Path(tmp))
         test_bot(dsn, Path(tmp))
+        test_questions_flow(dsn, Path(tmp))
+        test_retry(dsn, Path(tmp))
     print(f"{'Tous les' if not failures else failures} cas {'passés' if not failures else 'en échec'}")
     if failures:
         raise SystemExit(1)

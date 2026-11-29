@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -25,13 +26,15 @@ from typing import Callable
 from bot import messages
 from bot.telegram import TelegramClient, TelegramError
 from storage.applications import (
-    ApplicationConflict, approve, counts_by_status, get_application, ignore, record_event, to_notify,
+    ApplicationConflict, approve, counts_by_status, get_application, ignore, pending_questions, record_event,
+    reopen_for_retry, retry_blocker, save_answer, to_notify,
 )
 
 logger = logging.getLogger(__name__)
 
 BATCH_HOUR = 10   # after the 08:00 collection (GitHub Actions, often late)
 RECAP_HOUR = 19
+NOTIFY_EVERY = 300   # s: a dossier prepared outside the bot (CLI, dashboard) is sent within 5 min
 
 BatchRunner = Callable[[], dict[str, list[int]]]
 
@@ -72,12 +75,14 @@ class Bot:
     def __init__(self, client: TelegramClient, chat_id: int, connect: Callable, applications_dir: Path,
                  state_path: Path, run_batch: BatchRunner, now: Callable[[], datetime], *,
                  submit: Callable[[int], object] | None = None,
-                 submit_mode: Callable[[dict], messages.SubmitMode] | None = None) -> None:
+                 submit_mode: Callable[[dict], messages.SubmitMode] | None = None,
+                 answer_memory: object | None = None) -> None:
         """submit(job_id) -> apply.submit.run.SubmitReport, run after a ✅;
         submit_mode(app) says beforehand which submitter will take it and
         whether in dry_run (None: no submitter for that channel)."""
         self.submit = submit
         self.submit_mode = submit_mode or (lambda app: None)
+        self.answer_memory = answer_memory   # None: scoring/profile/answers.yaml
         self._submit_executor = ThreadPoolExecutor(max_workers=1)  # one browser at a time
         self._submissions: list[tuple[Future, str]] = []
         self.client = client
@@ -91,6 +96,7 @@ class Bot:
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._batch: Future | None = None
         self._unsendable: set[tuple[int, str]] = set()
+        self._last_notify_check = time.monotonic()
 
     # -----------------------------------------------------------------
     # Notifications
@@ -98,6 +104,7 @@ class Bot:
 
     def notify_pending(self) -> int:
         """Send every dossier waiting for a decision; returns how many."""
+        self._last_notify_check = time.monotonic()
         with self.connect() as conn:
             rows = to_notify(conn)
         sent = 0
@@ -163,8 +170,16 @@ class Bot:
                 return
             job_id = int(args[0])
             with self.connect() as conn:
-                conn.execute("SET TRANSACTION READ ONLY")
                 url = conn.execute("SELECT url FROM jobs WHERE id = %s", (job_id,)).fetchone()
+                app = get_application(conn, job_id) if url else None
+                if app is not None and app["status"] == "a_completer":
+                    # /soumettre on a stopped candidature is the resubmission gesture.
+                    try:
+                        reopen_for_retry(conn, job_id, via="telegram:/soumettre")
+                    except ApplicationConflict as exc:
+                        self.client.send_message(self.chat_id, messages._e(str(exc)))
+                        return
+                    logger.info("Candidature %d : resoumise via /soumettre", job_id)
             if url is None:
                 self.client.send_message(self.chat_id, f"Offre {job_id} introuvable.")
                 return
@@ -182,6 +197,10 @@ class Bot:
         chat, user = message.get("chat", {}).get("id"), cq.get("from", {}).get("id")
         if not self._authorized(chat, user):
             logger.warning("Bouton ignoré : chat %s / utilisateur %s non autorisé", chat, user)
+            return
+        answer = messages.parse_answer_callback(cq.get("data", ""))
+        if answer is not None:
+            self._on_answer(cq, *answer)
             return
         parsed = messages.parse_callback(cq.get("data", ""))
         if parsed is None:
@@ -201,6 +220,20 @@ class Bot:
                 logger.info("Candidature %d : bouton d'une ancienne version, refusé", job_id)
                 return
             url = conn.execute("SELECT url, title FROM jobs WHERE id = %s", (job_id,)).fetchone()
+            if action == "rl" and self.submit:
+                self.client.edit_markup(self.chat_id, message_id, None)
+                try:
+                    reopen_for_retry(conn, job_id, via="telegram")
+                except ApplicationConflict as exc:
+                    self.client.answer_callback(cq["id"], str(exc)[:190])
+                    logger.info("Candidature %d : %s", job_id, exc)
+                    return
+                self.client.answer_callback(cq["id"], "Resoumise.")
+                logger.info("Candidature %d : resoumise via Telegram", job_id)
+                self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+                self.client.send_message(self.chat_id, f"🔁 Resoumission de « {messages._e(url[1])} » : je te dis ce "
+                                                       "qu'il en est.")
+                return
             if action == "ok":
                 self.client.edit_markup(self.chat_id, message_id, messages.confirm_keyboard(job_id, current, url[0]))
                 self.client.answer_callback(cq["id"], "Confirme pour valider.")
@@ -232,6 +265,37 @@ class Bot:
             # no submitter for its channel comes back « à envoyer toi-même ».
             self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
 
+    def _on_answer(self, cq: dict, job_id: int, q_index: int, o_index: int) -> None:
+        """The candidate answers a submitter's question (rule 8). Kept for
+        this candidature and in the shared memory; once every question of
+        the stop is answered, the submitter resumes (the ✅ still holds)."""
+        from apply.submit.answers import AnswerMemory, Question, norm
+
+        message_id = cq["message"]["message_id"]
+        with self.connect() as conn:
+            app = get_application(conn, job_id)
+            questions = pending_questions(app) if app else []
+            if q_index >= len(questions) or o_index >= len(questions[q_index]["options"]):
+                self.client.edit_markup(self.chat_id, message_id, None)
+                self.client.answer_callback(cq["id"], "Question périmée.")
+                return
+            q = questions[q_index]
+            value = q["options"][o_index]
+            row = save_answer(conn, job_id, key=norm(q["question"]), question=q["question"], answer=value,
+                              via="telegram")
+            job = conn.execute("SELECT url, title FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        memory = self.answer_memory or AnswerMemory()
+        memory.put(Question(q["question"], tuple(q["options"])), value, job_id, self.now().date())
+        self.client.edit_message(self.chat_id, message_id,
+                                 f"✅ « {messages._e(value)} » : {messages._e(q['question'])}")
+        self.client.answer_callback(cq["id"], "Réponse enregistrée.")
+        logger.info("Candidature %d : réponse à la question %d enregistrée", job_id, q_index + 1)
+        given = row["answers"] or {}
+        if row["status"] == "validee" and self.submit and all(norm(x["question"]) in given for x in questions):
+            self.client.send_message(self.chat_id, f"Toutes les réponses reçues : je reprends « "
+                                                   f"{messages._e(job[1])} ».")
+            self._submissions.append((self._submit_executor.submit(self.submit, job_id), job[0]))
+
     # -----------------------------------------------------------------
     # Schedule
     # -----------------------------------------------------------------
@@ -253,6 +317,8 @@ class Bot:
         self._collect_batch()
         self._collect_submissions()
         running = self._batch is not None
+        if not running and time.monotonic() - self._last_notify_check >= NOTIFY_EVERY:
+            self.notify_pending()
         if not running and now.hour >= BATCH_HOUR and self.state.last_batch != today:
             self.start_batch()
             running = True
@@ -288,10 +354,20 @@ class Bot:
                 logger.exception("Soumission : erreur avant le site")
                 self._safe_send(f"⚠️ Soumission non lancée ({type(exc).__name__}). Voir applications/bot.log.")
                 continue
-            self.client.send_message(self.chat_id, messages.submission(report, url))
+            keyboard = None
+            if report.status == "a_completer":
+                with self.connect() as conn:
+                    app = get_application(conn, report.job_id)
+                if app is not None and retry_blocker(app) is None:
+                    keyboard = messages.retry_keyboard(report.job_id, app["files_hash"])
+            self.client.send_message(self.chat_id, messages.submission(report, url), keyboard)
             captures = [p for p in (report.result.captures if report.result else []) if p.exists()][:10]
             if captures:
                 self.client.send_documents(self.chat_id, captures)
+            if report.result and report.result.outcome == "questions":
+                for i, question in enumerate(report.result.questions):
+                    text, keyboard = messages.question_message(report.job_id, report.title, i, question)
+                    self.client.send_message(self.chat_id, text, keyboard)
         self._submissions = pending
 
     def wait_submissions(self, timeout: float | None = None) -> None:

@@ -205,6 +205,17 @@ def main() -> None:
         with connect(dsn) as conn:
             check("❌ : ignoree via telegram", (get_application(conn, d)["status"], tg.calls[0][0]), ("ignoree", "edit"))
 
+        # A dossier prepared outside the bot (CLI): sent at the next check, not at the next start.
+        with connect(dsn) as conn:
+            e = _job(conn, "e", "ML Engineer", company="Epsilon")
+            _dossier(conn, folder, e, "v1")
+        tg.calls.clear()
+        bot.tick()
+        check("dossier préparé hors du bot : pas avant 5 min", tg.names().count("documents"), 0)
+        bot._last_notify_check -= 301
+        bot.tick()
+        check("dossier préparé hors du bot : envoyé au contrôle suivant", tg.names().count("documents"), 1)
+
         # Schedule: 08:00 nothing; 10:05 batch, then its dossier notified; 19:00 recap once.
         tg.calls.clear()
         bot.tick()
