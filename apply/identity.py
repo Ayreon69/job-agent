@@ -41,6 +41,13 @@ class Identity:
         return {e["key"]: list(e["chunks"]) for e in self.data["experience"]}
 
     @property
+    def title_choices(self) -> list[str]:
+        """Titles the current job may carry, one per dossier (the model picks
+        the one that fits the offer, never both together). Empty: the fixed
+        `title` is used."""
+        return list(self.data["experience"][0].get("title_choices") or [])
+
+    @property
     def project_chunks(self) -> list[str]:
         return list(self.data["projects"])
 

@@ -34,7 +34,10 @@ experience:            # la première est l'emploi actuel (sert à l'ancienneté
     company: Entreprise A
     place: Lyon
     start: 2022-09
-    title: {fr: "Data Analyst", en: "Data Analyst"}
+    title: {fr: "Data Scientist", en: "Data Scientist"}   # si le dossier n'a pas choisi
+    # Facultatif : intitulés possibles du poste actuel. Le modèle en choisit UN
+    # par offre (role_title), affiché par le CV ; jamais les deux ensemble.
+    title_choices: ["Data Scientist", "Data Analyst"]
     dates: {fr: "Sept. 2022 – aujourd'hui", en: "Sept. 2022 – present"}
     chunks:
       - achievements::realisation_un
