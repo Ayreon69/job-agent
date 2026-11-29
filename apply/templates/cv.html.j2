@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head><meta charset="utf-8"><title>{{ id.name }} — CV</title><style>{{ css|safe }}</style></head>
+<body>
+<div class="band">
+  <h1>{{ id.name }}</h1>
+  <div class="headline">{{ d.headline }}</div>
+</div>
+<div class="contact">
+  {{ address.line }} · {{ id.email }} · {{ id.phone }}<br>
+  <span class="links">{{ id.links.linkedin }} · {{ id.links.github }} · {{ t.portfolio }}{{ t.colon }} {{ id.links.portfolio }}</span><br>
+  <span class="note">{{ id.availability[lang] }}{% if swiss %} · {{ id.nationality[lang] }}{% endif %}</span>
+</div>
+
+<h2>{{ t.profile }}</h2>
+<p>{{ d.summary }}</p>
+
+<h2>{{ t.strengths }}</h2>
+<ul class="keys">{% for k in d.key_points %}<li>{{ k }}</li>{% endfor %}</ul>
+
+<h2>{{ t.experience }}</h2>
+{% for job in jobs %}
+<div class="job"><span class="org">{{ job.company }}{% if job.place %}, {{ job.place }}{% endif %}</span>
+  <span class="dates">{{ job.dates[lang] }}</span></div>
+<div class="role">{{ job.title[lang] }}</div>
+<ul class="bullets">{% for b in d.experience[job.key] %}
+  <li>{% if b.lead %}<b>{{ b.lead }}{{ t.colon }}</b> {% endif %}{{ b.text }}</li>{% endfor %}</ul>
+{% endfor %}
+
+<h2>{{ t.projects }}</h2>
+<p class="muted">{{ t.projects_note }} {{ id.links.portfolio }}</p>
+<ul class="bullets">{% for p in d.projects %}<li><b>{{ p.name }}{{ t.colon }}</b> {{ p.text }}</li>{% endfor %}</ul>
+
+<h2>{{ t.education }}</h2>
+{% for e in id.education %}
+<div class="job"><span class="org">{{ e.degree[lang] }}</span><span class="dates">{{ e.dates }}</span></div>
+<div class="role">{{ e.detail[lang] }}</div>
+{% endfor %}
+
+<h2>{{ t.skills }}</h2>
+<table class="skills">
+{% for s in d.skills %}<tr><td class="cat">{{ s.category }}</td><td>{{ s.terms }}</td></tr>{% endfor %}
+<tr><td class="cat">{{ t.languages }}</td><td>{{ id.languages[lang] }}</td></tr>
+</table>
+
+<h2>{{ t.certifications }}</h2>
+<ul class="certs">{% for c in id.certifications %}<li><b>{{ c.name }}</b> · {{ c.issuer }} · {{ c.year }}</li>{% endfor %}</ul>
+<p class="foot muted">{{ t.references }}</p>
+</body>
+</html>

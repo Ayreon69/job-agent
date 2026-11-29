@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head><meta charset="utf-8"><title>{{ id.name }} — {{ t.letter }}</title><style>{{ css|safe }}</style></head>
+<body class="letter">
+<div class="band">
+  <h1>{{ id.name }}</h1>
+  <div class="headline">{{ d.headline }}</div>
+</div>
+<div class="contact">
+  {{ address.line }} · {{ id.email }} · {{ id.phone }}<br>
+  <span class="links">{{ id.links.linkedin }} · {{ t.portfolio }}{{ t.colon }} {{ id.links.portfolio }}</span>
+</div>
+<div class="meta">
+  <div class="to">{{ company }}</div>
+  <div>{{ place_and_date }}</div>
+</div>
+<div class="subject">{{ t.subject }}{{ t.colon }} {{ d.letter.subject }}</div>
+<p>{{ d.letter.greeting }}</p>
+{% for para in d.letter.paragraphs %}<p>{{ para }}</p>{% endfor %}
+<p>{{ d.letter.closing }}</p>
+<div class="sign">{{ id.name }}</div>
+</body>
+</html>
