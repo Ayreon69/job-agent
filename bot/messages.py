@@ -56,7 +56,22 @@ def confirm_keyboard(job_id: int, files_hash: str, url: str) -> dict:
     ]}
 
 
-def notification(app: dict) -> str:
+SubmitMode = tuple[str, bool] | None   # (submitter name, dry_run), None: no submitter for the channel
+
+
+def after_approval(mode: SubmitMode) -> str:
+    """What ✅ will lead to, said before the click (ADR-015: the gesture is
+    made knowing what it triggers)."""
+    if mode is None:
+        return "✅ valide ces deux PDF. Pas de soumetteur pour ce canal : tu les enverras toi-même."
+    name, dry_run = mode
+    if dry_run:
+        return (f"✅ valide ces deux PDF, puis le soumetteur {_e(name)} fait un essai : formulaire rempli, "
+                "captures, rien n'est envoyé.")
+    return f"✅ valide ces deux PDF <b>et les envoie</b> via {_e(name)}."
+
+
+def notification(app: dict, mode: SubmitMode = None) -> str:
     """The dossier to decide on. `app` is a row of storage.applications.to_notify."""
     strengths = [m.get("skill") for m in (app.get("matches") or []) if m.get("skill")][:2]
     gaps = [g for g in (app.get("gaps") or []) if g.get("skill")]
@@ -78,18 +93,56 @@ def notification(app: dict) -> str:
         lines.append(f"<b>Accroche</b> : « {_e(_cut(fact['quote'], 220))} »")
     if (app.get("dossier") or {}).get("injection_suspected"):
         lines += ["", "⚠️ Possible consigne cachée dans l'offre : relis l'offre avant de valider."]
-    lines += ["", "<i>✅ valide ces deux PDF. Rien n'est envoyé automatiquement pour l'instant.</i>"]
+    lines += ["", f"<i>{after_approval(mode)}</i>"]
     return "\n".join(lines)
 
 
-def decided(app_title: str, status: str, destination: str | None, url: str) -> str:
+def decided(app_title: str, status: str, destination: str | None, url: str, mode: SubmitMode = None) -> str:
     """What the notification becomes once decided (buttons removed)."""
+    if status == "validee" and mode is not None:
+        name, dry_run = mode
+        return (f"✅ <b>Validée</b> : {_e(app_title)}\n\n"
+                + (f"Essai du soumetteur {_e(name)} en cours (rien n'est envoyé)" if dry_run
+                   else f"Envoi via {_e(name)} en cours") + " : je te dis ce qu'il a fait.")
     if status == "validee":
         link = destination if destination and destination.startswith("http") else url
         return (f"✅ <b>Validée</b> : {_e(app_title)}\n\nRien n'est parti : envoie les PDF toi-même "
                 f"(<a href=\"{escape(link, quote=True)}\">candidater</a>), puis « Marquer comme envoyée » "
                 "dans le dashboard.")
     return f"❌ <b>Ignorée</b> : {_e(app_title)}"
+
+
+def submission(report, url: str) -> str:
+    """What a submitter did (apply.submit.run.SubmitReport). Every value
+    typed is listed with its source: the candidate reads what was (or would
+    have been) submitted in their name."""
+    title = _e(report.title)
+    manual = (f"Envoie les PDF toi-même (<a href=\"{escape(url, quote=True)}\">candidater</a>), "
+              "puis « Marquer comme envoyée » dans le dashboard.")
+    if report.refused:
+        return f"⏸ <b>Pas de soumission automatique</b> : {title}\n{_e(report.refused)}\n\n{manual}"
+    r = report.result
+    filled = [f"• {_e(f.name)} ← {_e(f.source)}" for f in r.filled]
+    if report.dry_run:
+        head = f"🧪 <b>Essai {_e(report.submitter)}</b> : {title}\nRien n'a été envoyé."
+        verdict = ("Formulaire rempli jusqu'au bouton d'envoi : voir les captures." if r.outcome == "essai"
+                   else f"En mode réel, il se serait arrêté : {_e(r.reason)}")
+        lines = [head, "", verdict]
+        if filled:
+            lines += ["", "<b>Champs remplis</b> :", *filled]
+        lines += ["", f"<i>Pour passer {_e(report.submitter)} en réel après avoir vu les captures : "
+                      f"SUBMIT_REAL={_e(report.submitter)} dans .env, puis redémarrer le bot. "
+                      f"Cette candidature reste validée : {manual}</i>"]
+        return "\n".join(lines)
+    if r.outcome == "envoyee":
+        return "\n".join([f"📨 <b>Envoyée</b> via {_e(report.submitter)} : {title}",
+                          "Preuve : page de confirmation détectée, capture jointe.", "", "<b>Champs remplis</b> :",
+                          *filled])
+    if r.outcome == "incertain":
+        return (f"⚠️ <b>Envoi incertain</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}\n\n"
+                "Vérifie sur le site ou dans tes mails avant toute action : elle ne sera pas renvoyée automatiquement.")
+    question = f"\n\n❓ {_e(r.question)}" if r.question else ""
+    return f"✋ <b>À compléter</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}{question}\n\n{manual}"
 
 
 def recap(counts: dict[str, int], batch: dict[str, list[int]] | None) -> str:
@@ -106,4 +159,5 @@ def recap(counts: dict[str, int], batch: dict[str, list[int]] | None) -> str:
 
 
 HELP = ("Je t'envoie chaque dossier préparé (CV, lettre, résumé) avec ✅ / ❌.\n"
-        "/recap : l'état des candidatures\n/preparer : lancer le lot de dossiers maintenant")
+        "/recap : l'état des candidatures\n/preparer : lancer le lot de dossiers maintenant\n"
+        "/soumettre &lt;offre&gt; : passer au soumetteur un dossier validé sur le dashboard")

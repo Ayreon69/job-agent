@@ -70,7 +70,16 @@ def pdf_fingerprint(folder: Path) -> str | None:
 
 class Bot:
     def __init__(self, client: TelegramClient, chat_id: int, connect: Callable, applications_dir: Path,
-                 state_path: Path, run_batch: BatchRunner, now: Callable[[], datetime]) -> None:
+                 state_path: Path, run_batch: BatchRunner, now: Callable[[], datetime], *,
+                 submit: Callable[[int], object] | None = None,
+                 submit_mode: Callable[[dict], messages.SubmitMode] | None = None) -> None:
+        """submit(job_id) -> apply.submit.run.SubmitReport, run after a ✅;
+        submit_mode(app) says beforehand which submitter will take it and
+        whether in dry_run (None: no submitter for that channel)."""
+        self.submit = submit
+        self.submit_mode = submit_mode or (lambda app: None)
+        self._submit_executor = ThreadPoolExecutor(max_workers=1)  # one browser at a time
+        self._submissions: list[tuple[Future, str]] = []
         self.client = client
         self.chat_id = chat_id
         self.connect = connect
@@ -106,7 +115,7 @@ class Bot:
                     self._unsendable.add(key)
                 continue
             self.client.send_documents(self.chat_id, [folder / "cv.pdf", folder / "lettre.pdf"])
-            msg = self.client.send_message(self.chat_id, messages.notification(app),
+            msg = self.client.send_message(self.chat_id, messages.notification(app, self.submit_mode(app)),
                                            messages.decision_keyboard(app["job_id"], app["files_hash"], app["url"]))
             with self.connect() as conn:
                 record_event(conn, app["job_id"], "notif_telegram", files_hash=app["files_hash"],
@@ -145,6 +154,22 @@ class Bot:
         command = (message.get("text") or "").split()[0].split("@")[0].lower() if message.get("text") else ""
         if command == "/recap":
             self.send_recap()
+        elif command == "/soumettre" and self.submit:
+            # A dossier validated on the dashboard (no ✅ here): the gates of
+            # apply.submit.run still apply (validee, same files...).
+            args = (message.get("text") or "").split()[1:]
+            if len(args) != 1 or not args[0].isdigit():
+                self.client.send_message(self.chat_id, "Usage : /soumettre &lt;numéro de l'offre&gt;")
+                return
+            job_id = int(args[0])
+            with self.connect() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                url = conn.execute("SELECT url FROM jobs WHERE id = %s", (job_id,)).fetchone()
+            if url is None:
+                self.client.send_message(self.chat_id, f"Offre {job_id} introuvable.")
+                return
+            self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+            self.client.send_message(self.chat_id, f"Soumission de l'offre {job_id} lancée : je te dis ce qu'il en est.")
         elif command == "/preparer":
             started = self.start_batch()
             self.client.send_message(self.chat_id, "Lot lancé : je t'envoie les dossiers dès qu'ils sont prêts."
@@ -197,10 +222,15 @@ class Bot:
                 self.client.answer_callback(cq["id"], str(exc)[:190])
                 logger.info("Candidature %d : %s", job_id, exc)
                 return
+        mode = self.submit_mode({**row, "url": url[0]}) if row["status"] == "validee" and self.submit else None
         self.client.edit_message(self.chat_id, message_id,
-                                 messages.decided(url[1], row["status"], row["destination"], url[0]))
+                                 messages.decided(url[1], row["status"], row["destination"], url[0], mode))
         self.client.answer_callback(cq["id"], "Validée." if row["status"] == "validee" else "Ignorée.")
         logger.info("Candidature %d : %s via Telegram", job_id, row["status"])
+        if row["status"] == "validee" and self.submit:
+            # Every validated dossier goes to the submitter: one that knows
+            # no submitter for its channel comes back « à envoyer toi-même ».
+            self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
 
     # -----------------------------------------------------------------
     # Schedule
@@ -221,6 +251,7 @@ class Bot:
         now = self.now()
         today = now.date().isoformat()
         self._collect_batch()
+        self._collect_submissions()
         running = self._batch is not None
         if not running and now.hour >= BATCH_HOUR and self.state.last_batch != today:
             self.start_batch()
@@ -243,6 +274,30 @@ class Bot:
             self._safe_send(f"⚠️ Le lot de dossiers a échoué ({type(exc).__name__}). Voir applications/bot.log.")
         self.state.save(self.state_path)
         self.notify_pending()
+
+    def _collect_submissions(self) -> None:
+        """Finished submissions: what the submitter did, with its captures."""
+        pending = []
+        for future, url in self._submissions:
+            if not future.done():
+                pending.append((future, url))
+                continue
+            try:
+                report = future.result()
+            except Exception as exc:  # a gate or the database failed: nothing was attempted on the site
+                logger.exception("Soumission : erreur avant le site")
+                self._safe_send(f"⚠️ Soumission non lancée ({type(exc).__name__}). Voir applications/bot.log.")
+                continue
+            self.client.send_message(self.chat_id, messages.submission(report, url))
+            captures = [p for p in (report.result.captures if report.result else []) if p.exists()][:10]
+            if captures:
+                self.client.send_documents(self.chat_id, captures)
+        self._submissions = pending
+
+    def wait_submissions(self, timeout: float | None = None) -> None:
+        """Tests: wait for the submission threads."""
+        for future, _ in self._submissions:
+            future.exception(timeout)
 
     def _safe_send(self, text: str) -> None:
         try:

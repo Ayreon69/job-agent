@@ -1,0 +1,513 @@
+
+
+
+<turbo-frame id="offer-detail-step-frame" data-update-turbo-src-target="turboFrame">
+    
+
+        <div data-controller="mutable forced-reload-guard"
+             data-analytics-values-param="{&quot;event&quot;:&quot;generic_product&quot;,&quot;event_name&quot;:&quot;product.form&quot;,&quot;flow_name&quot;:&quot;offer_response&quot;,&quot;product_data&quot;:[{&quot;product_id&quot;:&quot;12345678&quot;,&quot;product_response_type&quot;:&quot;ATS&quot;}],&quot;app_version_array&quot;:{}}"
+             data-action="mutable:connected->forced-reload-guard#check forced-reload-guard:unsent->analytics#push"
+             class="hidden">
+        </div>
+
+    <div
+        class="px-4 py-6 sm:p-8 sm:w-auto bg-white rounded-sm">
+        
+
+
+
+<div
+    class="flex flex-col justify-between">
+    <form data-controller="form-validator"
+          data-form-validator-show-class="flex"
+          data-form-validator-hide-class="hidden"
+          data-form-validator-disabled-class="pointer-events-none"
+          data-form-validator-target="form"
+          data-action="submit->form-validator#onSubmit"
+          id="offer-detail-main-step-form"
+          action="/fr-fr/offres/postcandidateinformationfromstepframeview"
+          method="post"
+          class="flex flex-col justify-between"
+          novalidate>
+        <div>
+            <input type="hidden" name="FunnelId" id="FunnelId" value="funnel-fictif">
+            <div class="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-8 gap-y-6">
+                <div>
+                    
+
+<div
+    data-controller="input-validity"
+    data-input-validity-show-error-class="inline-flex"
+    data-input-validity-hide-error-class="hidden"
+    data-input-validity-label-error-class="input-label-error"
+    data-input-validity-container-error-class="input-container-error"
+    data-input-validity-input-type-value="firstname">
+        <label
+            for="Answer_Firstname_Funnel"
+            data-input-validity-target="label"
+            class="input-label "
+        >
+            Pr&#xE9;nom 
+        </label>
+    <div
+        class="input-container "
+        data-input-validity-target="container"
+        data-controller="clearable"
+    >
+        <input
+            form="offer-detail-main-step-form"
+            id="Answer_Firstname_Funnel"
+            name="Firstname"
+            aria-describedby="Answer_Firstname_Funnel_warningMessage"
+            data-clearable-target="field"
+            data-input-validity-target="input"
+            data-action="blur->input-validity#checkValidity valid-form:offer-detail-main-step-form@window->input-validity#checkValidity "
+            class="peer"
+            value=""
+            placeholder="Votre pr&#xE9;nom"
+            
+            
+            
+            required
+            pattern=^(?=.*\S)[a-zA-Z&#xC0;-&#xFF;\s&#x27;\-]{1,50}$
+            
+            
+            
+            
+            
+            
+            
+            
+            aria-describedby="Answer_Firstname_Funnel_error"
+            
+                    >
+            <button
+                type="button"
+                class="hocus:!scale-[1.33] transform transition-transform peer-placeholder-shown:hidden ml-3"
+                data-cy="Answer_Firstname_Funnel_clearButton"
+                data-action="clearable#clear"
+            >
+                <svg class="size-3">
+                    <use href="/svg/icons/nav/close.svg#close"></use>
+                </svg>
+            </button>
+    </div>
+
+
+    <span
+        id="Answer_Firstname_Funnel_error"
+        data-input-validity-target="error errorMessage"
+        data-cy="Answer_Firstname_Funnel_errorMessage"
+        class="input-subtext-error hidden"
+    >
+        
+    </span>
+
+    <div
+        class="input-subtext items-center hidden"
+    >
+        <svg class="mr-2 size-4" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div>
+                    
+
+<div
+    data-controller="input-validity"
+    data-input-validity-show-error-class="inline-flex"
+    data-input-validity-hide-error-class="hidden"
+    data-input-validity-label-error-class="input-label-error"
+    data-input-validity-container-error-class="input-container-error"
+    data-input-validity-input-type-value="lastname">
+        <label
+            for="Answer_LastName_Funnel"
+            data-input-validity-target="label"
+            class="input-label "
+        >
+            Nom 
+        </label>
+    <div
+        class="input-container "
+        data-input-validity-target="container"
+        data-controller="clearable"
+    >
+        <input
+            form="offer-detail-main-step-form"
+            id="Answer_LastName_Funnel"
+            name="LastName"
+            aria-describedby="Answer_LastName_Funnel_warningMessage"
+            data-clearable-target="field"
+            data-input-validity-target="input"
+            data-action="blur->input-validity#checkValidity valid-form:offer-detail-main-step-form@window->input-validity#checkValidity "
+            class="peer"
+            value=""
+            placeholder="Votre nom"
+            
+            
+            
+            required
+            pattern=^(?=.*\S)[a-zA-Z&#xC0;-&#xFF;\s&#x27;\-]{1,50}$
+            
+            
+            
+            
+            
+            
+            
+            
+            aria-describedby="Answer_LastName_Funnel_error"
+            
+                    >
+            <button
+                type="button"
+                class="hocus:!scale-[1.33] transform transition-transform peer-placeholder-shown:hidden ml-3"
+                data-cy="Answer_LastName_Funnel_clearButton"
+                data-action="clearable#clear"
+            >
+                <svg class="size-3">
+                    <use href="/svg/icons/nav/close.svg#close"></use>
+                </svg>
+            </button>
+    </div>
+
+
+    <span
+        id="Answer_LastName_Funnel_error"
+        data-input-validity-target="error errorMessage"
+        data-cy="Answer_LastName_Funnel_errorMessage"
+        class="input-subtext-error hidden"
+    >
+        
+    </span>
+
+    <div
+        class="input-subtext items-center hidden"
+    >
+        <svg class="mr-2 size-4" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div>
+                    
+
+<div
+    data-controller="input-validity input-checker email-autocomplete autocomplete-simple focus-group "
+    data-input-checker-input-value="#emailReadonly"
+    
+    data-action="
+        toggle-property:toggled->input-checker#check
+        toggle-property:toggled->toggle#toggle
+        email-autocomplete:click:outside:hasValue->input-validity#checkValidity
+        email-autocomplete:selected->autocomplete-simple#fillSuggestion
+        email-autocomplete:selected->input-validity#checkValidity
+        valid-form:offer-detail-main-step-form@window->input-validity#checkValidity
+        reset-form:offer-detail-main-step-form@window->input-validity#hideError
+        keydown.up->focus-group#focusPreviousElement
+        keydown.down->focus-group#focusNextElement
+        keydown.esc->email-autocomplete#closeDropdown
+    "
+    data-input-validity-show-error-class="inline-flex"
+    data-input-validity-hide-error-class="hidden"
+    data-input-validity-label-error-class="input-label-error"
+    data-input-validity-container-error-class="input-container-error"
+    data-email-autocomplete-hiding-class="hidden"
+    class="relative"
+>
+    <input type="checkbox" id="emailReadonly" class="peer" hidden>
+
+        <label
+            for="Answer_Email_Funnel"
+            data-input-validity-target="label"
+            class="input-label peer-checked:input-label-disabled "
+        >
+            Email
+        </label>
+    <div
+        class="input-container peer-checked:input-container-disabled "
+        data-input-validity-target="container"
+        data-controller="clearable"
+        data-toggle-target="toToggle"
+    >
+        <input
+            class="peer input rounded-sm"
+            data-cy=""
+            type="email"
+            id="Answer_Email_Funnel"
+            form="offer-detail-main-step-form"
+            name="Email"
+            value=""
+            placeholder="contactezmoi@vite.com"
+            autocomplete="email"
+            pattern="^[a-zA-Z0-9]&#x2B;([a-zA-Z0-9._\&#x2B;\-]*[a-zA-Z0-9_\&#x2B;\-])?@[a-zA-Z0-9]&#x2B;([.\-][a-zA-Z0-9]&#x2B;)*\.[a-zA-Z]{2,}$"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded="false"
+            aria-controls="Answer_Email_Funnel_suggestions"
+            
+            data-from-account-data-copy-value="Email"
+            data-from-account-data-into-value="value"
+            data-email-autocomplete-target="input"
+            data-autocomplete-simple-target="field"
+            data-clearable-target="field"
+            data-input-validity-target="input"
+            data-action="
+                email-autocomplete#suggestEmail
+                valid-form:offer-detail-main-step-form@window->input-validity#checkValidity
+                "
+            
+            
+            
+            required
+            
+            
+            
+            
+            
+            aria-describedby="Answer_Email_Funnel_error Answer_Email_Funnel_info"
+            
+        >
+            <button
+                type="button"
+                class="hocus:!scale-[1.33] transform transition-transform peer-placeholder-shown:hidden [input#emailReadonly:checked_~*_&]:hidden"
+                data-cy="Answer_Email_Funnel_clearButton"
+                data-action="clearable#clear form-exit#makeDirty"
+                aria-label="Effacer le champ email"
+            >
+                <svg class="size-3" aria-hidden="true">
+                    <use href="/svg/icons/nav/close.svg#close"></use>
+                </svg>
+            </button>
+    </div>
+    <div class="relative">
+        <div class="absolute h-auto top-0 left-0 w-full overflow-visible z-[1]">
+            <ul id="Answer_Email_Funnel_suggestions"
+                role="listbox"
+                data-email-autocomplete-target="dropdown"
+                class="hidden bg-white typo-m mt-3 sm:border sm:border-grey-300 sm:rounded-sm sm:py-2">
+                <template
+                    data-email-autocomplete-target="itemTemplate"
+                >
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="{{provider}}" data-email-autocomplete-target="item">
+    <button
+        type="button"
+        class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2"
+        data-email-autocomplete-id-param="{{id}}"
+        data-email-autocomplete-label-param="{{provider}}"
+        data-focus-group-target="element"
+        data-action="email-autocomplete#selectSuggestion">
+        {{provider}}
+    </button>
+</li>
+                </template>
+            </ul>
+        </div>
+    </div>
+    <span
+        id="Answer_Email_Funnel_error"
+        data-input-validity-target="error errorMessage"
+        data-cy="Answer_Email_Funnel_errorMessage"
+        class="input-subtext-error hidden"
+    >
+        
+    </span>
+
+    <div
+        id="Answer_Email_Funnel_info"
+        class="input-subtext items-center hidden"
+    >
+        <svg class="mr-2 flex-shrink-0" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div class="connected:min-h-[157px] not-connected:min-h-[117px]">
+                    <turbo-frame
+                        class="min-h-[5rem] group"
+                        id="funnel-resume-uploader-frame"
+                        src="/fr-fr/GetUploaderCvFrameView?formId=offer-detail-main-step-form&isRequired=true&turboFrameId=funnel-resume-uploader-frame">
+                    </turbo-frame>
+                </div>
+            </div>
+                <div>
+                    <input type="checkbox"
+                           id="cover-letter-collapse-funnel"
+                           name="cover-letter-collapse-funnel"
+                           class="mt-6 flex peer group hidden"/>
+                    <label class="cursor-pointer
+                        inline-flex
+                        items-center
+                        mb-2
+                        w-fit
+                        text-sm
+                        rounded-sm
+                        mt-6
+                        first:*:peer-checked:rotate-180"
+                           data-cy="motivationFieldButton"
+                           aria-details="Message au recruteur"
+                           for="cover-letter-collapse-funnel">
+                        Personnaliser mon message au recruteur
+                        <svg aria-hidden="true" class="size-3 ml-2 transition-transform duration-300">
+                            <use href="/svg/icons/arrow.svg#down"></use>
+                        </svg>
+                    </label>
+                    
+
+<div
+    data-controller="input-validity"
+    data-input-validity-show-error-class="inline-flex"
+    data-input-validity-hide-error-class="hidden"
+    data-input-validity-label-error-class="input-label-error"
+    data-input-validity-container-error-class="textarea-error"
+    data-input-validity-input-type-value="textArea"
+    class="max-h-0 overflow-hidden first:*:peer-checked:max-h-96 peer-checked:overflow-visible peer-checked:max-h-96 transition-max-h duration-300 peer-checked:duration-300 ease-linear"
+>
+
+    <textarea
+        form="offer-detail-main-step-form"
+        id="Answer_MotivationLetter_Funnel"
+        name="MotivationLetter"
+        class="input textarea w-full h-24 lg:h-[136px] max-h-0 transition-max-h duration-300 ease-linear"
+        placeholder="Renseignez vos motivations pour ce poste. Un message personnalis&#xE9; peut faire la diff&#xE9;rence aupr&#xE8;s du recruteur !"
+        maxlength="2900"
+        aria-label="Message au recruteur"
+        aria-describedby="Answer_MotivationLetter_Funnel_warningMessage Answer_MotivationLetter_Funnel_error"
+        data-cy=""
+        data-input-validity-target="input container"
+        data-action="input->input-validity#checkValidity valid-form:offer-detail-main-step-form@window->input-validity#checkValidity"
+        
+        
+        
+        
+        
+    ></textarea>
+
+        <p id="Answer_MotivationLetter_Funnel_warningMessage" class="mt-1 text-xs text-grey-500">Maximum 2900 caract&#xE8;res : au-del&#xE0;, votre message sera coup&#xE9;. Faites court, clair, et impactant !</p>
+
+
+    <span
+        id="Answer_MotivationLetter_Funnel_error"
+        data-input-validity-target="error errorMessage"
+        data-cy="Answer_MotivationLetter_Funnel_errorMessage"
+        class="input-subtext-error hidden"
+    >
+        
+    </span>
+</div>
+
+                </div>
+        </div>
+        <div>
+                <div class="flex justify-center" data-toggle-target="toToggle">
+                    <span class="text-xs mt-6">
+                        
+
+
+<div 
+    data-cgu="checkbox"
+    class="flex flex-col"
+    data-controller="input-validity"
+    data-action="
+        valid-form:offer-detail-main-step-form@window->input-validity#checkValidity
+        reset-form:offer-detail-main-step-form@window->input-validity#hideError
+        click->input-validity#checkValidity
+    "
+    data-input-validity-input-type-value="cgu"
+    data-input-validity-show-error-class="inline-flex"
+    data-input-validity-hide-error-class="hidden"
+    data-input-validity-container-error-class="checkbox-error"
+>
+    <div class="flex gap-2">
+        <div data-input-validity-target="container">
+            <input
+                form="offer-detail-main-step-form"
+                type="checkbox"
+                id="Answer_CGU"
+                name="HasAcceptedCGU"
+                value="true"
+                required
+                data-input-validity-target="input"
+                class="checkbox [&:not(:checked)]:bg-white"
+                data-cy="cgu-box"
+            >
+        </div>
+
+        <label for="Answer_CGU" class="mb-0 w-11/12">
+            J'accepte de créer un compte pour accéder à l'ensemble des services Hellowork, soumis à l'acceptation de nos
+            <span data-controller="atc " data-atc-l-value="xuggcf://jjj=pt=uryybjbex-tebhc=pt=pbz/se/yrtny/pth-uryybjbex/f" data-atc-t-value="x_oynaxf" class="atc-underline">CGU</span>
+            et notre
+            <span data-controller="atc " data-atc-l-value="xuggcf://jjj=pt=uryybjbex-tebhc=pt=pbz/se/yrtny/cqp-uryybjbex/f" data-atc-t-value="x_oynaxf" class="atc-underline">politique de protection des données</span>.
+        </label>
+    </div>
+    <span data-input-validity-target="error errorMessage" 
+        class="input-subtext-error items-center hidden"></span>
+</div>
+
+                    </span>
+                </div>
+        </div>
+    </form>
+
+    <div data-controller="scroll-to"
+         data-scroll-to-element-value="#postuler"
+        class="flex flex-col gap-4 sm:gap-8 mt-4 sm:mt-10 sm:flex-row flex-wrap">
+        <button
+            type="submit"
+            form="offer-detail-main-step-form"
+            data-action="click->analytics#push scroll-to#scrollToElementOnMobile"
+            data-form-validator-target="button"
+            class="w-full sm:w-auto sm:min-w-[320px] btn-primary-l"
+            data-cy="submitButton"
+            data-analytics-values-param="{&quot;event&quot;:&quot;generic&quot;,&quot;event_name&quot;:&quot;cta_click&quot;,&quot;event_info&quot;:&quot;[OTP] CTA click Continuer&quot;,&quot;cta&quot;:&quot;Continuer-FormRO-CodeUnique&quot;,&quot;wording&quot;:&quot;Continuer ma candidature&quot;,&quot;app_version_array&quot;:{},&quot;flow_name&quot;:&quot;offer_response&quot;}">
+            <span data-form-validator-target="text">
+                Continuer ma candidature
+            </span>
+            <div data-form-validator-target="logo" class="hidden">
+                <svg aria-hidden="true" id="loader" xmlns="http://www.w3.org/2000/svg" x="0px" y="0px" viewBox="0 0 60 60" xml:space="preserve" class="size-5 flex-shrink-0">
+    <circle id="circle1" fill="currentColor" stroke="none" cx="6" cy="30" r="6">
+        <animateTransform
+            attributeName="transform"
+            dur="1s"
+            type="translate"
+            values="0 15 ; 0 -15; 0 15"
+            repeatCount="indefinite"
+            begin="0.1"/>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="30" cy="30" r="6">
+        <animateTransform
+            attributeName="transform"
+            dur="1s"
+            type="translate"
+            values="0 10 ; 0 -10; 0 10"
+            repeatCount="indefinite"
+            begin="0.2"/>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="54" cy="30" r="6">
+        <animateTransform
+            attributeName="transform"
+            dur="1s"
+            type="translate"
+            values="0 5 ; 0 -5; 0 5"
+            repeatCount="indefinite"
+            begin="0.3"/>
+    </circle>
+</svg>
+            </div>
+        </button>
+    </div>
+</div>
+    </div>
+</turbo-frame>

@@ -4,9 +4,10 @@ Every change of statut de candidature goes through a function here, and each
 one appends an event to `trace`, so what happened in the candidate's name can
 be read back later. The transitions:
 
-    (none) ──prepare──▶ en_attente ──approve──▶ validee ──(phase 4)──▶ envoyee
-                │            │                      │                 a_completer
-                └─fail─▶ erreur                     │                 erreur
+    (none) ──prepare──▶ en_attente ──approve──▶ validee ──submitter──▶ envoyee (proof: confirmation + capture)
+                │                                   │         └──────▶ a_completer (blocked, or send uncertain)
+                └─fail─▶ erreur                     └──mark_sent──▶ envoyee (proof: the candidate's statement)
+    validee ──submitter in dry_run──▶ validee (trace only)
     en_attente / validee / a_completer / erreur ──ignore──▶ ignoree
 
   - approve() only accepts the files_hash of the dossier the person saw: a
@@ -227,6 +228,55 @@ def mark_sent(conn: psycopg.Connection, job_id: int, *, via: str, proof_note: st
             (sent_at, Jsonb(proof), _event("envoi_manuel", via=via, statut_precedent=current["status"],
                                            envoye_le=sent_at.isoformat()), job_id),
         ).fetchone()
+
+
+def record_submission(conn: psycopg.Connection, job_id: int, *, submitter: str, dry_run: bool,
+                      files_hash: str, result: dict) -> dict:
+    """What a submitter did with a validated dossier (apply/submit/run.py).
+    `result` is SubmissionResult.to_trace(): fields seen, values typed and
+    their source, captures, proof. A dry_run never changes the status.
+
+    Only the validated files may be submitted: the dossier must still be the
+    one approved (approved_hash), else nothing is recorded as sent."""
+    current = get_application(conn, job_id)
+    if current is None:
+        raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
+    if current["status"] != "validee":
+        raise ApplicationConflict(f"candidature {job_id} au statut {current['status']}, pas validee")
+    if not (current["files_hash"] == current["approved_hash"] == files_hash):
+        raise ApplicationConflict("les fichiers soumis ne sont pas ceux qui ont été validés")
+    outcome = result["outcome"]
+    fields = {"soumetteur": submitter, "mode": "essai" if dry_run else "reel", "files_hash": files_hash, **result}
+    with conn.cursor(row_factory=dict_row) as cur:
+        if dry_run:
+            return cur.execute(
+                "UPDATE applications SET trace = trace || %s, updated_at = now() WHERE job_id = %s RETURNING *",
+                (_event("essai_soumission", **fields), job_id)).fetchone()
+        if outcome == "envoyee":
+            proof = result.get("proof") or {}
+            if not (proof.get("confirmation") and proof.get("capture")):
+                raise ValueError("envoyee exige une preuve : page de confirmation détectée et capture")
+            return cur.execute(
+                "UPDATE applications SET status = 'envoyee', submitted_at = now(), proof = %s, notes = NULL, "
+                "trace = trace || %s, updated_at = now() WHERE job_id = %s RETURNING *",
+                (Jsonb({"mode": "soumetteur", "soumetteur": submitter, "files_hash": files_hash, **proof}),
+                 _event("envoi_soumetteur", **fields), job_id)).fetchone()
+        if outcome in ("a_completer", "incertain"):
+            note = ("Envoi incertain, vérifier avant toute action : " if outcome == "incertain" else "") + result["reason"]
+            return cur.execute(
+                "UPDATE applications SET status = 'a_completer', notes = %s, trace = trace || %s, updated_at = now() "
+                "WHERE job_id = %s RETURNING *",
+                (note, _event("soumission_" + outcome, **fields), job_id)).fetchone()
+    raise ValueError(f"issue de soumission inattendue en mode réel : {outcome!r}")
+
+
+def submissions_today(conn: psycopg.Connection) -> int:
+    """Candidatures sent by a submitter today (the candidate's day): the
+    daily cap counts these, not the ones the candidate sent by hand."""
+    start = datetime.combine(datetime.now(CANDIDATE_TZ).date(), time(0), tzinfo=CANDIDATE_TZ)
+    return conn.execute(
+        "SELECT count(*) FROM applications WHERE status = 'envoyee' AND proof->>'mode' = 'soumetteur' "
+        "AND submitted_at >= %s AND submitted_at < %s", (start, start + timedelta(days=1))).fetchone()[0]
 
 
 def record_event(conn: psycopg.Connection, job_id: int, name: str, **fields: Any) -> None:
