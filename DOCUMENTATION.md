@@ -887,6 +887,51 @@ un ATS) mettait alors toutes les listes en fin de document. Sous Windows,
 Edge imprime le PDF : le headless shell embarqué par Playwright plante sur
 le PC du candidat (données ICU manquantes).
 
+### 5.8 `bot/` — le bot Telegram (phase 3, sur le PC)
+
+Le bot tourne **sur le PC du candidat**, en long polling (`getUpdates`) :
+rien n'est exposé sur Internet, aucun secret n'est posé sur Render, et les
+dossiers (`applications/<job_id>/`) ne quittent le PC que sous forme des deux
+PDF envoyés dans le chat du propriétaire. Un clic fait PC éteint attend chez
+Telegram (24 h) et est traité au démarrage suivant. Une tâche Windows
+(« job-agent bot Telegram ») le lance sans fenêtre (`pythonw -m bot.run`)
+une minute après l'ouverture de session et le relance s'il s'arrête ; un
+verrou (`applications/.bot.lock`) empêche deux bots de tourner à la fois.
+
+| Module | Rôle |
+|---|---|
+| `telegram.py` | Client minimal de l'API Bot (httpx, pas de bibliothèque, ADR-005). Le jeton est dans chaque URL : les URL ne sont jamais journalisées (logger `httpx` forcé à WARNING) et les erreurs ne citent que la méthode. |
+| `messages.py` | La notification (intitulé, entreprise, lieu, score, 2 points forts, écarts, canal, accroche, alerte d'injection), le récap, les boutons. Tout ce qui vient d'une offre ou du modèle est échappé (mode HTML). |
+| `core.py` | La logique, testable sans réseau : notifier, décider, planifier. |
+| `run.py` | La boucle : `getUpdates` (30 s), traitement, planification. Journal : `applications/bot.log` (tournant, 2 Mo). |
+| `setup.py` | Aide unique : `python -m bot.setup` liste qui a écrit au bot (pour `TELEGRAM_CHAT_ID`), `--test` envoie un message d'essai. |
+
+**Notifier.** Chaque dossier `en_attente` est envoyé une fois par version
+(`files_hash`) : les deux PDF, puis le message à boutons ✅ Postuler / ❌
+Ignorer / 🔗 Voir l'offre. Avant l'envoi, le bot recalcule l'empreinte des
+PDF du disque : si ce ne sont pas ceux de la base, rien ne part (on ne
+montre jamais d'autres fichiers que ceux qu'un clic validerait). L'envoi est
+tracé (`notif_telegram` dans `trace`), un dossier régénéré est renotifié.
+
+**Décider.** Le bouton porte l'action, l'offre et les 32 premiers caractères
+de `files_hash` (64 octets au plus). ✅ demande une confirmation (« Valider
+ce CV et cette lettre » / « Annuler ») : un appui de travers sur le
+téléphone ne valide rien. Un bouton d'une version périmée est refusé et
+retiré. Seul le compte de `TELEGRAM_CHAT_ID` est écouté ; tout autre
+message ou bouton est ignoré et journalisé. Après validation, le message
+rappelle que rien n'est parti et donne le lien pour candidater.
+
+**Planifier.** À 10 h (après la collecte de 8 h), le lot du jour : jusqu'à
+5 dossiers (`apply.prepare.run_batch`, un appel `claude -p` chacun), dans
+un fil à part pour que les clics restent traités pendant ce temps. PC
+allumé plus tard : le lot est rattrapé le jour même. À 19 h, un récap (lot
+du jour, candidatures par statut, réponses, relances). `/preparer` lance le
+lot à la demande, `/recap` envoie le récap.
+
+**Neon.** Le tier gratuit facture le temps où la base est éveillée : le bot
+ne la lit qu'au démarrage, après un lot et quand le propriétaire agit,
+jamais à chaque tour de boucle.
+
 ## 6. Règles métier critiques
 
 Ces règles viennent de `CLAUDE.md` et **conditionnent tout le pipeline** —
@@ -1015,6 +1060,7 @@ au pire que l'offre en cours.
 | `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
 | `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, envoi manuel (refusé avant validation, preuve vide, date future ou antérieure au dossier), `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
 | `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
+| `tests/test_bot.py` | `bot/` sans réseau (faux client Telegram, schéma jetable, horloge simulée) : boutons de 64 octets au plus, échappement, notif seulement si les PDF locaux sont la version en base et une fois par version, autre compte ignoré, ✅ en deux temps, version périmée refusée, validation `telegram` liée à l'empreinte, ❌, lot de 10 h et dossiers notifiés, `/preparer` pendant un lot, récap de 19 h unique, lot rattrapé le lendemain à 22 h |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
@@ -1187,12 +1233,16 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot; do .venv/Scripts/python.exe tests/test_$t.py; done
 
 # Préparer le dossier de candidature d'une offre (local : CV, lettre, notif.md)
 .venv/Scripts/python.exe -m apply.prepare --job-id 8081
 # Préparer tous les dossiers éligibles (écrit des lignes applications en_attente)
 .venv/Scripts/python.exe -m apply.prepare --pending --limit 5
+
+# Bot Telegram (§5.8) : relier le bot une fois, puis le lancer en console
+.venv/Scripts/python.exe -m bot.setup
+.venv/Scripts/python.exe -m bot.run
 
 # Docker (mode full, local)
 docker compose up -d
