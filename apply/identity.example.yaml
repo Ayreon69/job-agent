@@ -12,6 +12,10 @@ links:
   portfolio: exemple.fr
 
 # Adresse et ville de la lettre, selon la zone de l'offre.
+# Formulaires de candidature qui la demandent (soumetteur ATS) ; jamais dans le
+# CV ni la lettre. Format AAAA-MM-JJ, mis au format du formulaire en Python.
+birth_date: 1990-01-01
+
 addresses:
   france: {line: "69000 Lyon", city: "Lyon"}
   suisse: {line: "1 rue Exemple, 1200 Genève", city: "Genève"}

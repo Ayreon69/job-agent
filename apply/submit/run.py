@@ -4,7 +4,9 @@
 
 dry_run unless the submitter is listed in SUBMIT_REAL (.env), e.g.
 SUBMIT_REAL=hellowork: the candidate switches a submitter to real mode once
-they have seen its captures (rule 9). --essai forces a dry_run anyway.
+they have seen its captures (rule 9). The generic one (apply/submit/ats.py)
+is switched site by site: SUBMIT_REAL=hellowork,ats:softgarden.de (its
+`mode_key`). --essai forces a dry_run anyway.
 
 Gates before any browser opens (each refusal says why, nothing is written
 but a trace event):
@@ -33,6 +35,7 @@ from psycopg.rows import dict_row
 from apply.identity import Identity, load_identity
 from apply.prepare import APPLICATIONS_DIR, files_hash
 from apply.submit.base import Candidate, SubmissionInput, SubmissionResult, Submitter
+from apply.submit.ats import AtsSubmitter
 from apply.submit.hellowork import HelloWorkSubmitter
 from apply.submit.jobup import JobupSubmitter
 from storage.applications import get_application, record_event, record_submission, submissions_today
@@ -40,12 +43,19 @@ from storage.db import connect
 
 logger = logging.getLogger("apply.submit")
 
-SUBMITTERS: list[Submitter] = [HelloWorkSubmitter(), JobupSubmitter()]
+# The generic submitter last: a channel's own submitter always wins.
+SUBMITTERS: list[Submitter] = [HelloWorkSubmitter(), JobupSubmitter(), AtsSubmitter()]
 DEFAULT_DAILY_CAP = 10
 
 
 def real_mode() -> set[str]:
     return {s.strip() for s in os.environ.get("SUBMIT_REAL", "").split(",") if s.strip()}
+
+
+def mode_key(submitter: Submitter, url: str) -> str:
+    """What SUBMIT_REAL must list for this submitter on this url."""
+    key = getattr(submitter, "mode_key", None)
+    return key(url) if key else submitter.name
 
 
 def daily_cap() -> int:
@@ -73,7 +83,10 @@ def submit_mode(app: dict, submitters: list[Submitter] | None = None) -> tuple[s
     before the ✅."""
     url = target_url(app)
     submitter = next((s for s in (SUBMITTERS if submitters is None else submitters) if s.can_handle(url)), None)
-    return None if submitter is None else (submitter.name, submitter.name not in real_mode())
+    if submitter is None:
+        return None
+    key = mode_key(submitter, url)
+    return key, key not in real_mode()
 
 
 @dataclass
@@ -82,6 +95,7 @@ class SubmitReport:
     title: str
     url: str | None = None
     submitter: str | None = None
+    mode_key: str | None = None           # what SUBMIT_REAL must list (submitter, or ats:<site>)
     dry_run: bool = True
     refused: str | None = None            # a gate stopped it: nothing was attempted
     result: SubmissionResult | None = None
@@ -105,7 +119,8 @@ def submit_application(job_id: int, *, force_dry_run: bool = False, submitters: 
         if app is None:
             raise ValueError(f"aucune candidature pour l'offre {job_id}")
         with conn.cursor(row_factory=dict_row) as cur:
-            job = cur.execute("SELECT title, company, url, geography_zone FROM jobs WHERE id = %s", (job_id,)).fetchone()
+            job = cur.execute("SELECT title, company, url, geography_zone, source FROM jobs WHERE id = %s",
+                              (job_id,)).fetchone()
             twin = cur.execute(
                 "SELECT job_id FROM applications WHERE dedup_key = %s AND job_id <> %s AND status = 'envoyee' LIMIT 1",
                 (app["dedup_key"], job_id)).fetchone()
@@ -126,7 +141,8 @@ def submit_application(job_id: int, *, force_dry_run: bool = False, submitters: 
         if submitter is None:
             return _refuse(conn, report, f"aucun soumetteur pour le canal {app['channel']} ({url}) : envoi à la main")
         report.submitter = submitter.name
-        report.dry_run = force_dry_run or submitter.name not in real_mode()
+        report.mode_key = mode_key(submitter, url)
+        report.dry_run = force_dry_run or report.mode_key not in real_mode()
         if not report.dry_run and submissions_today(conn) >= daily_cap():
             return _refuse(conn, report, f"plafond de {daily_cap()} envois automatiques atteint aujourd'hui")
         letter_text = (folder / "lettre.txt").read_text(encoding="utf-8")
@@ -136,7 +152,7 @@ def submit_application(job_id: int, *, force_dry_run: bool = False, submitters: 
         job_id=job_id, url=url, title=job["title"], company=job["company"], cv_pdf=folder / "cv.pdf",
         letter_pdf=folder / "lettre.pdf", letter_text=letter_text, candidate=candidate_of(identity),
         captures_dir=folder / "captures", answers=dict(app.get("answers") or {}),
-        zone=job["geography_zone"] or "rhone_alpes")
+        zone=job["geography_zone"] or "rhone_alpes", found_on=job["source"])
     logger.info("offre %d : soumetteur %s, %s", job_id, submitter.name, "essai" if report.dry_run else "RÉEL")
     try:
         result = submitter.submit(application, report.dry_run)

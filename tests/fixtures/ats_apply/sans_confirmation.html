@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature — Exemple SA</title></head>
+<body>
+<!-- Synthetic form (session 31): the site accepts the application and shows the empty form
+     again, with no confirmation, as seen on a real site. Served by the test's local server:
+     POST /applications → 200 (this page), POST /applications_ko → 500. No real data. -->
+<h1>Data Analyst (H/F)</h1>
+<form id="apply" method="post" action="/applications">
+  <label for="first">Prénom *</label><input id="first" name="first_name" type="text" required>
+  <label for="last">Nom *</label><input id="last" name="last_name" type="text" required>
+  <label for="mail">E-mail *</label><input id="mail" name="email" type="email" required>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+<script>
+  if (location.search.includes('ko')) document.getElementById('apply').action = '/applications_ko';
+</script>
+</body></html>

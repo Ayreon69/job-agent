@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature — Exemple SA</title></head>
+<body>
+<!-- Synthetic form (session 31): an address autocomplete as seen on a real site. The typed text
+     alone is refused; picking a suggestion fills the hidden fields. ?aucune: no matching suggestion.
+     No real data. -->
+<h1>Data Analyst (H/F)</h1>
+<form id="apply" onsubmit="event.preventDefault(); document.body.innerHTML = document.getElementById('zip').value
+    ? '<h1>Merci pour votre candidature !</h1>' : '<p class=error>Adresse invalide</p>';">
+  <label for="first">Prénom *</label><input id="first" name="first_name" type="text" required>
+  <label for="mail">E-mail *</label><input id="mail" name="email" type="email" required>
+  <label for="loc">Adresse *</label>
+  <input id="loc" name="location[query]" type="text" role="combobox" aria-autocomplete="list"
+    aria-controls="loc-listbox" aria-expanded="false" placeholder="Commencez à saisir votre adresse" required
+    oninput="suggest(this.value)">
+  <input type="hidden" id="zip" name="location[zip]">
+  <div id="loc-listbox" role="listbox"></div>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+<script>
+  const places = location.search.includes('aucune')
+    ? [['Rue Autre 9, 1000 Lausanne, Suisse', '1000']]
+    : [['Rue Exemple 3, 1200 Genève, Suisse', '1200'], ['Rue Exemple 1, 1200 Genève, Suisse', '1200']];
+  let timer;
+  function suggest(text) {
+    clearTimeout(timer);
+    document.getElementById('zip').value = '';
+    timer = setTimeout(() => {
+      const box = document.getElementById('loc-listbox');
+      box.innerHTML = '';
+      if (text.length < 5) return;
+      for (const [label, zip] of places) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.setAttribute('role', 'option'); b.textContent = label;
+        b.onclick = () => { const i = document.getElementById('loc'); i.value = label;
+          document.getElementById('zip').value = zip; box.innerHTML = ''; };
+        box.appendChild(b);
+      }
+    }, 300);
+  }
+</script>
+</body></html>

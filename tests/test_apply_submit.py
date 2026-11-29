@@ -269,7 +269,7 @@ def test_bot(dsn: str, folder: Path) -> None:
     check("essai terminé : compte rendu puis captures", [c[0] for c in tg.calls], ["message", "documents"])
     report = tg.calls[0][1][0]
     check("compte rendu : rien envoyé, champs et sources, comment passer en réel",
-          ("Rien n'a été envoyé" in report, "Email ← profil:email" in report, "SUBMIT_REAL=faux" in report), (True,) * 3)
+          ("Rien n'a été envoyé" in report, "Email ← profil:email" in report, "ajouter faux à SUBMIT_REAL" in report), (True,) * 3)
     check("captures jointes", tg.calls[1][1][0], ["1-avant.png"])
     tg.calls.clear()
     bot.handle({"update_id": 2, "message": {"text": "/soumettre abc", "chat": {"id": OWNER}, "from": {"id": OWNER}}})
@@ -545,6 +545,62 @@ def test_retry(dsn: str, folder: Path) -> None:
     os.environ.pop("SUBMIT_REAL")
 
 
+def test_typed_answers(dsn: str, folder: Path) -> None:
+    from apply.submit.answers import AnswerMemory, norm
+
+    countries = [f"Pays {i}" for i in range(11)] + ["Suisse"]
+    asked = [{"question": "Date de naissance (jj.mm.aaaa)", "options": []},
+             {"question": "Pays de résidence", "options": countries}]
+
+    class Typed(FakeSubmitter):
+        def submit(self, application, dry_run):
+            self.calls.append((application, dry_run))
+            missing = [q for q in asked if norm(q["question"]) not in application.answers]
+            if missing:
+                return SubmissionResult("questions", "questions", questions=missing)
+            return SubmissionResult("essai", "rempli", filled=[FieldFill(q["question"], application.answers[
+                norm(q["question"])], "candidature") for q in asked])
+
+    sub = Typed()
+    common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
+    tg = FakeTelegram()
+    bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state_typed.json", lambda: {},
+              lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
+              submit=lambda job_id: submit_application(job_id, submitters=[sub], **common),
+              submit_mode=lambda app: submit_mode(app, [sub]), answer_memory=AnswerMemory(folder / "mem_typed.yaml"))
+    with connect(dsn) as conn:
+        a = _job(conn, "ty1", "Data Analyst typé")
+        _validated(conn, folder, a)
+    say = lambda text, reply_to=None: bot.handle({"update_id": 8, "message": {
+        "text": text, "chat": {"id": OWNER}, "from": {"id": OWNER},
+        **({"reply_to_message": {"message_id": reply_to}} if reply_to else {})}})
+    say(f"/soumettre {a}")
+    bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    sent = [(i + 1, c[1]) for i, c in enumerate(tg.calls) if c[0] == "message" and c[1][1]]
+    check("texte libre et liste trop longue : message « Réponds à ce message », pas de boutons",
+          [(("force_reply" in (m[1] or {})), "Réponds à ce message" in m[0]) for _, m in sent], [(True, True)] * 2)
+    (birth_id, _), (country_id, _) = sent
+    tg.calls.clear()
+    say("Mars", reply_to=country_id)
+    check("réponse hors options : refusée, redemandée, rien enregistré",
+          ("ne correspond à aucune option" in tg.calls[-1][1][0], len(sub.calls)), (True, 1))
+    say("suisse", reply_to=country_id)
+    say("01.02.1990", reply_to=birth_id)
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    check("réponses tapées gardées (option normalisée), reprise automatique",
+          (row["answers"].get(norm("Pays de résidence")), row["answers"].get(norm("Date de naissance (jj.mm.aaaa)")),
+           len(sub.calls), row["trace"][-1]["event"]), ("Suisse", "01.02.1990", 2, "essai_soumission"))
+    tg.calls.clear()
+    say("autre", reply_to=birth_id)
+    check("réponse à une question déjà close : texte ordinaire (aide), rien enregistré",
+          ("/recap" in tg.calls[-1][1][0], len(sub.calls)), (True, 2))
+
+
 def main() -> None:
     test_pure()
     test_hellowork()
@@ -557,6 +613,7 @@ def main() -> None:
         test_bot(dsn, Path(tmp))
         test_questions_flow(dsn, Path(tmp))
         test_retry(dsn, Path(tmp))
+        test_typed_answers(dsn, Path(tmp))
     print(f"{'Tous les' if not failures else failures} cas {'passés' if not failures else 'en échec'}")
     if failures:
         raise SystemExit(1)

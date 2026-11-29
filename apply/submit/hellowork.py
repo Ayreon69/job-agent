@@ -43,7 +43,8 @@ MESSAGE_MAX = 2900
 KNOWN_FIELDS = {"FunnelId", "Firstname", "LastName", "emailReadonly", "Email", "JweHashResume", "ResumeName",
                 "uploaderApp", "uploaderType", "upload", "cover-letter-collapse-funnel", "MotivationLetter"}
 SIGNED_OUT_MARK = "HasAcceptedCGU"
-CAPTCHA_MARKS = ("g-recaptcha", "hcaptcha", "cf-turnstile", "captcha-delivery", "geo.captcha", "datadome")
+CAPTCHA_MARKS = ("g-recaptcha", "hcaptcha", "cf-turnstile", "captcha-delivery", "geo.captcha", "datadome",
+                 "frc-captcha", "friendlycaptcha", "mtcaptcha", "funcaptcha", "arkoselabs")
 CONFIRMATION = re.compile(r"candidature (a bien été |a été |est )?(envoyée|transmise)|merci pour votre candidature",
                           re.IGNORECASE)
 COOKIES_REFUSE = "#hw-cc-notice-continue-without-accepting-btn"   # « Continuer sans accepter »

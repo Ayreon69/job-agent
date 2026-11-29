@@ -85,9 +85,19 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", fold(text))).strip()
 
 
+# Asked again for every offer, never taken from the shared memory: the
+# candidate's expectations depend on the job and the country (session 31).
+NOT_REUSED_RE = re.compile(r"\b(salair|salary|remuneration|pretention|gehalt|lohn)")
+
+
+def reusable(question: Question) -> bool:
+    return not NOT_REUSED_RE.search(question.key)
+
+
 class AnswerMemory:
     """The candidate's answers, shared between offers: {key: {question,
-    answer, job_id, date}}."""
+    answer, job_id, date}}. A question with options takes only one of them;
+    a free-text question (no options) takes the typed answer as is."""
 
     def __init__(self, path: Path = MEMORY_PATH) -> None:
         self.path = path
@@ -95,9 +105,13 @@ class AnswerMemory:
 
     def get(self, question: Question) -> str | None:
         entry = self.data.get(question.key)
-        return entry["answer"] if entry and entry["answer"] in question.options else None
+        if not entry or not reusable(question):
+            return None
+        return entry["answer"] if not question.options or entry["answer"] in question.options else None
 
     def put(self, question: Question, answer: str, job_id: int, today: date) -> None:
+        if not reusable(question):
+            return
         self.data[question.key] = {"question": question.text, "answer": answer, "job_id": job_id,
                                    "date": today.isoformat()}
         self.path.write_text(yaml.safe_dump(self.data, allow_unicode=True, sort_keys=True), encoding="utf-8")
@@ -164,7 +178,9 @@ def validate(question: Question, value: str, chunk_id: str, quote: str, profile:
         return f"citation absente de {chunk_id}"
     if PERSONAL_RE.search(norm(question.text)):
         return "situation personnelle : seul le candidat répond"
-    if not (_words(question.text) & _words(quote)):
+    # The quote shares a word with the question or with the option chosen:
+    # « niveau d'étude le plus élevé » / « Master Université » / « Master Économétrie… ».
+    if not ((_words(question.text) | _words(value)) & _words(quote)):
         return "citation sans rapport avec la question"
     if fold(value) in YES:
         issues = check_text(question.text, "question", _context(profile, zone))
@@ -180,10 +196,15 @@ def answer_questions(questions: list[Question], *, profile: Profile, zone: str, 
     result = Answers()
     left: list[Question] = []
     for q in questions:
-        if given.get(q.key) in q.options:
-            result.answered.append(Answer(q, given[q.key], "candidature"))
+        mine = given.get(q.key)
+        if mine is not None and (not q.options or mine in q.options):
+            result.answered.append(Answer(q, mine, "candidature"))
         elif (remembered := memory.get(q)) is not None:
             result.answered.append(Answer(q, remembered, "memoire"))
+        elif not q.options:
+            # Free text (date of birth, expectations…): the profile does not
+            # hold it and the model never writes it: the candidate does.
+            result.missing.append(q)
         else:
             left.append(q)
     if not left:
@@ -202,6 +223,8 @@ def answer_questions(questions: list[Question], *, profile: Profile, zone: str, 
         else:
             logger.info("Question « %s » : à poser au candidat (%s)", q.text[:60], why)
             result.missing.append(q)
+    order = {q.key: i for i, q in enumerate(questions)}
+    result.missing.sort(key=lambda q: order[q.key])    # asked in the form's order
     return result
 
 
