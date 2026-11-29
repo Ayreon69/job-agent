@@ -27,6 +27,21 @@ class GeographyVerdict:
     match_method: MatchMethod
 
 
+# Règle de ton par zone, lue par son id (session 26). Avant, une recherche
+# sémantique sur une requête par zone : elle ne renvoyait jamais la règle
+# romande ni la règle UAE (en base, 285 analyses romandes et 200 UAE écrites
+# sous la règle Suisse alémanique, 22 romandes sous la règle Lyon). La zone
+# est déjà déterministe (ADR-001) : chercher sa règle par similarité ne
+# pouvait qu'ajouter de l'erreur. "inconnu" n'a pas de règle.
+ZONE_TO_TONE_CHUNK = {
+    "rhone_alpes": "geography_rules::rule_lyon_no_mobility",
+    "autre_france": "geography_rules::rule_lyon_no_mobility",
+    "suisse_romande": "geography_rules::rule_switzerland_mobility",
+    "suisse_autre": "geography_rules::rule_switzerland_other_mobility",
+    "uae_gcc": "geography_rules::rule_uae_middle_east",
+}
+
+
 # Départements de la région Auvergne-Rhône-Alpes (deux premiers chiffres du code postal).
 RHONE_ALPES_DEPARTEMENTS = {"01", "07", "26", "38", "42", "69", "73", "74"}
 

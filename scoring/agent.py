@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 
 from scoring.embeddings.parser import Chunk
 from scoring.embeddings.index import get_noise_threshold, get_profile_chunk, search_profile_with_scores
-from scoring.geography import GeographyVerdict, check_geography_rules
+from scoring.geography import ZONE_TO_TONE_CHUNK, GeographyVerdict, check_geography_rules
 from scoring.llm import call_llm_json
 
 logger = logging.getLogger(__name__)
@@ -54,19 +54,9 @@ logger = logging.getLogger(__name__)
 # scoring.embeddings.build lancé à côté d'un process API long-vécu) doit se
 # refléter au prochain scoring sans redémarrage.
 
-# Règle de ton par zone, lue par son id (session 26). Avant, une recherche
-# sémantique sur une requête par zone : elle ne renvoyait jamais la règle
-# romande ni la règle UAE (en base, 285 analyses romandes et 200 UAE écrites
-# sous la règle Suisse alémanique, 22 romandes sous la règle Lyon). La zone
-# est déjà déterministe (ADR-001) : chercher sa règle par similarité ne
-# pouvait qu'ajouter de l'erreur. "inconnu" n'a pas de règle.
-ZONE_TO_TONE_CHUNK = {
-    "rhone_alpes": "geography_rules::rule_lyon_no_mobility",
-    "autre_france": "geography_rules::rule_lyon_no_mobility",
-    "suisse_romande": "geography_rules::rule_switzerland_mobility",
-    "suisse_autre": "geography_rules::rule_switzerland_other_mobility",
-    "uae_gcc": "geography_rules::rule_uae_middle_east",
-}
+# Règle de ton par zone, lue par son id (session 26). La table
+# ZONE_TO_TONE_CHUNK vit dans scoring/geography.py depuis la session 27, pour
+# que apply/ la lise sans charger ChromaDB ; importée plus haut.
 
 
 def fetch_tone_chunk(zone: str) -> Chunk | None:
