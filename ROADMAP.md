@@ -3591,8 +3591,21 @@ demande (`--pending`), planification avec le bot.
 - Tests : `test_applications.py`, `test_apply_prepare.py`, cas
   candidatures dans `test_api.py`.
 
+**Premier lot réel** (`--pending --limit 5`, avec l'accord de l'utilisateur) :
+1 dossier sur 5. 5722 (Suisse romande, score 92) conforme à l'essai 1
+en 83 s, ligne `en_attente` sur Neon, non validée. Refus : 7958 et 6352
+expirées (aucun appel au modèle), 7416 et 8384 déjà préparées en local
+pendant la phase 1.
+
+**Décision de l'utilisateur :** en zone Suisse, la lettre reste datée de
+l'adresse suisse, même si son texte dit « basé à Lyon ».
+
 **Pas fait :**
-- Aucun dossier encore préparé sur les vraies offres (`--pending` à lancer).
+- `--pending` reprend à chaque lot les offres refusées (expirées, dossier
+  local existant) : rien n'est écrit en base pour un refus, et elles
+  occupent des places de `--limit`.
+- 8384 a un dossier local antérieur à la règle vie privée : à refaire avec
+  `--force` avant usage.
 - Le rechargement de la page après un 409 n'est testé qu'au niveau de l'API.
 - La branche `feat/candidature-semi-auto` n'est pas fusionnée : Neon est
   migré, la fusion peut donc se faire sans casser l'API déployée.
