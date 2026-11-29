@@ -3539,11 +3539,19 @@ l'offre dit de la culture de l'équipe. Haiku est plus énumératif, répète
 « Votre annonce » et produit des tournures maladroites (« 4 ans dans
 l'emploi actuel », « sans en être une implémentation certifiée »).
 
+**Décisions de l'utilisateur après l'A/B :**
+- Sonnet medium par défaut (ADR-016, section Suivi).
+- Plus jamais le conjoint ni la vie privée dans un CV ou une lettre, dans
+  aucune zone. En Suisse, seul le point pratique : basé à Lyon, logement
+  déjà disponible. Règle suisse et chunk `partner_relocation` réécrits dans
+  le profil (hors git), chunk exclu du prompt, motif `vie_privee` dans le
+  contrôle (test ajouté), index ChromaDB local reconstruit. Vérifié sur
+  7416 : la lettre ne dit plus que le point logement, conforme à l'essai 1.
+- **À faire par l'utilisateur :** mettre à jour le secret CI
+  `JOB_AGENT_PROFILE` avec le profil modifié, sinon les analyses du batch
+  gardent l'ancienne règle suisse.
+
 **Pas fait :**
-- Choix du modèle par défaut (à trancher par l'utilisateur ; `--model` et
-  `--effort` restent des options).
-- Mention du conjoint dans les lettres suisses : conforme à
-  `geography_rules.md`, mais apparaît dans la lettre elle-même ; à décider.
 - Une erreur de `claude -p` n'est pas relancée (vue une fois sur 12 appels).
 - Phases suivantes : bot Telegram et table `applications` (migration à
   valider avant Neon), soumetteurs HelloWork et jobup en `dry_run`, suivi

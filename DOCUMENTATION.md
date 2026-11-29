@@ -793,7 +793,10 @@ l'en-tête, et chaque puce se vérifie contre une source précise.
 - un outil non affirmé (une notion est signalée comme telle) ;
 - un niveau non affirmé, une langue, un diplôme ou une certification absents
   du profil ;
-- la mobilité en zone France ;
+- la mobilité en zone France, et dans toutes les zones la vie privée
+  (conjoint, famille) : en Suisse, la lettre dit seulement que le logement
+  est déjà disponible, et le chunk `constraints::partner_relocation`
+  n'est jamais envoyé au modèle ;
 - une citation d'entreprise qui n'est pas mot pour mot dans l'offre ;
 - une lettre hors 250-400 mots ou pas dans la langue de l'offre ;
 - une formule creuse ;

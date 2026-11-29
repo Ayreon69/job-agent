@@ -46,3 +46,11 @@ candidat.
 - Le code dépend des options de la CLI : vérifier la version au démarrage
   et échouer clairement si une option manque.
 - Le scoring garde son propre LLM : ce choix est séparé.
+
+## Suivi (2026-11-29)
+
+A/B sur 5 offres en ligne (détail : ROADMAP, session 27). Les deux modèles
+restent honnêtes ; Sonnet écrit plus naturellement, Haiku est plus
+énumératif et maladroit, pour un coût estimé environ 10 fois moindre et une
+durée presque double. **Sonnet en effort moyen retenu par défaut**
+(décision du candidat). Haiku reste disponible : `--model haiku --effort high`.

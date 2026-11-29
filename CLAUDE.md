@@ -35,6 +35,10 @@ jamais réinventées.
   avant (relocalisation, international, conjoint). Rappeler de ne pas en
   parler est permis : seul le candidat lit l'analyse (session 26). Le CV et
   la lettre, eux, n'en parlent pas du tout, pas même en négation.
+- Dans aucune zone le CV ni la lettre ne parlent du conjoint, de la famille
+  ou des raisons personnelles d'un déménagement (trop personnel, décision du
+  2026-11-29). En Suisse, seul le point pratique se dit (logement déjà
+  disponible) ; formulation dans `scoring/profile/geography_rules.md`.
 
 ## Environnement et pièges
 
