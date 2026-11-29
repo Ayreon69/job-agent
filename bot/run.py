@@ -49,9 +49,25 @@ def setup_logging() -> None:
                         handlers=handlers)
 
 
+def single_instance() -> object:
+    """Two bots would fight over getUpdates (Telegram answers 409 to the
+    second) and could run two batches: the second start exits. The lock is
+    released by Windows when the process ends, even killed."""
+    import msvcrt
+
+    handle = open(APPLICATIONS_DIR / ".bot.lock", "a+")
+    try:
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        logger.warning("Un bot tourne déjà sur ce PC : arrêt de cette instance")
+        raise SystemExit(0)
+    return handle
+
+
 def main() -> None:
     load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
     setup_logging()
+    lock = single_instance()  # noqa: F841  (kept open for the life of the process)
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not chat_id.lstrip("-").isdigit():
         raise SystemExit("TELEGRAM_CHAT_ID manquant ou invalide dans .env (voir python -m bot.setup)")
