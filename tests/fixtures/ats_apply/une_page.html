@@ -27,7 +27,8 @@
     <div id="q1"><label><input type="radio" name="q[1]" value="radio0"> <span>oui</span></label>
       <label><input type="radio" name="q[1]" value="radio1"> <span>non</span></label></div></div>
   <label for="salary">Prétentions salariales annuelles (format : 75000) *</label><input id="salary" name="q[2]" type="text">
-  <label><input type="checkbox" name="consent" id="consent"> Requis. En envoyant ma candidature, je consens à ce
+  <!-- Styled box: the input ignores clicks (seen on a real site); only its state counts. -->
+  <label><input type="checkbox" name="consent" id="consent" onclick="return false"> Requis. En envoyant ma candidature, je consens à ce
     qu'Exemple SA stocke mes données personnelles pour traiter ma candidature.</label>
   <label><input type="checkbox" name="consent_future" id="future"> Oui, Exemple SA peut me contacter au sujet de
     futures opportunités.</label>

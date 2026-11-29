@@ -119,7 +119,8 @@ def submit_application(job_id: int, *, force_dry_run: bool = False, submitters: 
         if app is None:
             raise ValueError(f"aucune candidature pour l'offre {job_id}")
         with conn.cursor(row_factory=dict_row) as cur:
-            job = cur.execute("SELECT title, company, url, geography_zone FROM jobs WHERE id = %s", (job_id,)).fetchone()
+            job = cur.execute("SELECT title, company, url, geography_zone, source FROM jobs WHERE id = %s",
+                              (job_id,)).fetchone()
             twin = cur.execute(
                 "SELECT job_id FROM applications WHERE dedup_key = %s AND job_id <> %s AND status = 'envoyee' LIMIT 1",
                 (app["dedup_key"], job_id)).fetchone()
@@ -151,7 +152,7 @@ def submit_application(job_id: int, *, force_dry_run: bool = False, submitters: 
         job_id=job_id, url=url, title=job["title"], company=job["company"], cv_pdf=folder / "cv.pdf",
         letter_pdf=folder / "lettre.pdf", letter_text=letter_text, candidate=candidate_of(identity),
         captures_dir=folder / "captures", answers=dict(app.get("answers") or {}),
-        zone=job["geography_zone"] or "rhone_alpes")
+        zone=job["geography_zone"] or "rhone_alpes", found_on=job["source"])
     logger.info("offre %d : soumetteur %s, %s", job_id, submitter.name, "essai" if report.dry_run else "RÉEL")
     try:
         result = submitter.submit(application, report.dry_run)

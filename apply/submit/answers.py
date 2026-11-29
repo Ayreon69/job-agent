@@ -178,7 +178,9 @@ def validate(question: Question, value: str, chunk_id: str, quote: str, profile:
         return f"citation absente de {chunk_id}"
     if PERSONAL_RE.search(norm(question.text)):
         return "situation personnelle : seul le candidat répond"
-    if not (_words(question.text) & _words(quote)):
+    # The quote shares a word with the question or with the option chosen:
+    # « niveau d'étude le plus élevé » / « Master Université » / « Master Économétrie… ».
+    if not ((_words(question.text) | _words(value)) & _words(quote)):
         return "citation sans rapport avec la question"
     if fold(value) in YES:
         issues = check_text(question.text, "question", _context(profile, zone))

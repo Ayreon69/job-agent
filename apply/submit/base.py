@@ -52,6 +52,7 @@ class SubmissionInput:
     captures_dir: Path       # applications/<job_id>/captures/
     zone: str = "rhone_alpes"  # the offer's geography_zone (address, tone)
     answers: dict[str, str] = field(default_factory=dict)  # earlier answers of the candidate (rule 8)
+    found_on: str | None = None   # jobs.source: where the agent found the offer (linkedin, jobup, hellowork)
 
 
 @dataclass

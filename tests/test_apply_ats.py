@@ -94,12 +94,29 @@ def test_pure() -> None:
           [(f.key, q.options) for f, q in plan.questions], [("h", ()), ("i", ("Berne",)), ("k", ("Oui", "Non"))])
     check("plan : lettre trop longue pour le champ → bloquant (jamais tronquée)",
           [b for b in plan.blockers if "lettre trop longue" in b] != [], True)
+    found = identity_values(EXAMPLE, "C", "E", "e@x.test", "+33", "suisse_romande", found_on="jobup")
+    plan3 = plan_page([F("p", "select", "Où avez-vous trouvé cette offre ?", True, options=["LinkedIn", "JobUp", "Autre"])],
+                      {"p": "provenance"}, found, files, "")
+    check("provenance : la source de l'offre (jobs.source), jamais demandée", [(a.value, a.origin) for a in plan3.actions],
+          [("JobUp", "profil:provenance")])
     plan2 = plan_page([F("x", "file", "Lettre de recommandation", True)], {"x": "ignorer"}, values, files, "")
     check("plan : fichier obligatoire non reconnu → bloquant", plan2.blockers,
           ["fichier obligatoire non reconnu : « Lettre de recommandation »"])
 
 
 def test_answers(tmp: Path) -> None:
+    from apply.submit.answers import validate
+    from scoring.embeddings.parser import Chunk
+
+    prof = Profile(facts=[Chunk("constraints::education", "constraints.md",
+                                "Master Économétrie et Statistiques, ISFA Lyon 1.", [])], tone_rules={})
+    level = Question("Veuillez renseigner votre niveau d'étude le plus élevé.", ("1. Master Université", "2. Bachelor"))
+    check("citation liée à l'option choisie (niveau d'étude → Master) : acceptée",
+          validate(level, "1. Master Université", "constraints::education", "Master Économétrie et Statistiques",
+                   prof, "suisse_romande"), None)
+    check("citation sans lien ni avec la question ni avec l'option : refusée",
+          validate(level, "2. Bachelor", "constraints::education", "Master Économétrie et Statistiques", prof,
+                   "suisse_romande"), "citation sans rapport avec la question")
     memory = AnswerMemory(tmp / "answers.yaml")
     birth, salary = Question("Date de naissance", ()), Question("Prétentions salariales annuelles", ())
     memory.put(birth, "01.02.1990", 1, date(2026, 11, 29))

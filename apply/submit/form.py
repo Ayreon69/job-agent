@@ -282,11 +282,23 @@ def fill(page, f: FormField, value: str | bool | dict) -> str:
         loc.first.set_input_files(value)
         return value["name"]
     if f.kind == "checkbox":
-        if value:
-            loc.first.check(force=True)
-        else:
-            loc.first.uncheck(force=True)
-        return "coché" if loc.first.is_checked() else "non coché"
+        box = loc.first
+        if box.is_checked() != bool(value):
+            try:
+                if value:
+                    box.check(force=True)
+                else:
+                    box.uncheck(force=True)
+            except Exception as exc:   # styled box: the input itself ignores the click
+                logger.info("case « %s » : clic sans effet (%s), clic sur son libellé", f.label[:50],
+                            type(exc).__name__)
+                box.evaluate("e => (e.labels && e.labels[0] ? e.labels[0] : e.parentElement).click()")
+            if box.is_checked() != bool(value):
+                # Last resort, as the candidate's click would: the state, then
+                # the events a framework listens to.
+                box.evaluate("(e, v) => { e.checked = v; ['input', 'change'].forEach(t => "
+                             "e.dispatchEvent(new Event(t, {bubbles: true}))); }", bool(value))
+        return "coché" if box.is_checked() else "non coché"
     if f.kind == "radio":
         i = f.options.index(value)
         opt = page.locator(f'[data-ja-key="{f.key}"][data-ja-opt="{i}"]')
