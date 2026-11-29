@@ -37,6 +37,9 @@ from apply.safety import offer_language
 logger = logging.getLogger(__name__)
 
 LANGUAGE_NAMES = {"fr": "français", "en": "anglais"}
+# Rows the template renders itself from identity.yaml: a model row would
+# duplicate them (seen on the first real run).
+TEMPLATE_ROWS_RE = re.compile(r"langue|language|certif")
 LETTER_WORDS = (250, 400)
 
 # Formules creuses : elles ne disent rien de vérifiable sur le candidat.
@@ -197,9 +200,11 @@ Lieu : {offer.get('location') or 'non précisé'}
 {offer.get('description') or ''}
 </offre>
 
-Produis le dossier : bandeau (headline), profil (summary, 3 à 4 phrases), 4 à 6 points clés, \
-3 à 5 puces pour l'emploi actuel et 1 pour le stage, 3 ou 4 projets, 4 à 6 lignes de compétences \
-(catégorie + termes), la lettre et company_fact. Choisis ce qui sert cette offre."""
+Produis le dossier : bandeau (headline), profil (summary, 3 à 4 phrases), 4 à 6 points clés \
+courts (12 mots au plus chacun), 3 à 5 puces pour l'emploi actuel et 1 pour le stage, 3 ou 4 \
+projets, 4 à 6 lignes de compétences (catégorie + termes ; ni langues ni certifications, que le \
+gabarit affiche déjà), la lettre et company_fact. letter.closing est la seule formule de \
+politesse, sans nom ni signature (le gabarit signe). Choisis ce qui sert cette offre."""
 
 
 def _notion_ids(profile: Profile) -> set[str]:
@@ -248,6 +253,8 @@ def check_dossier(raw: dict, offer: dict, profile: Profile, identity: Identity, 
     for i, point in enumerate(raw["key_points"]):
         issues += check_text(point, f"point clé {i + 1}", general)
     for row in raw["skills"]:
+        if TEMPLATE_ROWS_RE.search(fold(row["category"])):
+            issues.append(Issue("structure", f"ligne « {row['category']} » déjà affichée par le gabarit", "skills"))
         issues += check_text(f"{row['category']} : {row['terms']}", f"compétences « {row['category']} »", general)
 
     # Bullets: numbers of their own chunk only, chunk owned by that job.
@@ -276,6 +283,9 @@ def check_dossier(raw: dict, offer: dict, profile: Profile, identity: Identity, 
     letter = raw["letter"]
     for i, part in enumerate([letter["subject"], letter["greeting"], *letter["paragraphs"], letter["closing"]]):
         issues += check_text(part, f"lettre partie {i + 1}", letter_ctx)
+    first_name = fold(identity.data["name"].split()[0])
+    if re.search(rf"\b{re.escape(first_name)}\b", fold(letter["closing"])):
+        issues.append(Issue("structure", "signature dans la formule finale (le gabarit signe)", "lettre"))
     words = letter_words(letter)
     if not LETTER_WORDS[0] <= words <= LETTER_WORDS[1]:
         issues.append(Issue("longueur", f"{words} mots (attendu {LETTER_WORDS[0]}-{LETTER_WORDS[1]})", "lettre"))

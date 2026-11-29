@@ -108,6 +108,14 @@ def test_letter_length_filler_and_language() -> None:
     assert any(i.startswith("langue_texte:") for i in issues_of(raw))
 
 
+def test_template_rows_and_signature_refused() -> None:
+    raw = copy.deepcopy(GOOD)
+    raw["skills"].append({"category": "Langues", "terms": "Français"})
+    raw["letter"]["closing"] = "Cordialement,\nPrénom"
+    found = issues_of(raw)
+    assert any("Langues" in i for i in found) and any("signature" in i for i in found), found
+
+
 def test_mobility_refused_in_france() -> None:
     raw = copy.deepcopy(GOOD)
     raw["summary"] = "Ouvert à une relocalisation à l'international."
