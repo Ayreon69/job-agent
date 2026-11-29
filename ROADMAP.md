@@ -3697,7 +3697,7 @@ son compte existant (aucun compte créé par l'agent).
 - Soumetteurs suivants : jobup / ATS externes (mapping LLM), email.
 
 
-## Session 31 — soumetteur jobup, questions du formulaire (2026-11-29)
+## Session 31 — soumetteurs jobup et ATS générique, questions du formulaire (2026-11-29)
 
 Choix de l'utilisateur : jobup puis ATS générique ; réponses du modèle
 seulement avec citation contrôlée, sinon question sur Telegram ; mémoire
@@ -3736,5 +3736,31 @@ automatique après la dernière réponse.
   candidat ; confirmation lue (« Candidature envoyée »), statut `envoyee`
   avec preuve et captures.
 
+- **Soumetteur ATS générique** (`apply/submit/ats.py`, `form.py`). Choix
+  de l'utilisateur : description du DOM envoyée à `claude -p`, qui choisit
+  une source par champ et jamais une valeur ; plusieurs étapes dès la V1 ;
+  réel site par site (`ats:<domaine>`) ; consentements obligatoires cochés,
+  facultatifs jamais ; essai jusqu'à la dernière page ; réponses réutilisées
+  sauf le salaire ; texte libre tapé sur Telegram.
+- Retours de l'utilisateur sur les premiers essais : le modèle ne doit pas
+  poser des questions dont le profil a la réponse. Ajoutés : source
+  `provenance` (depuis `jobs.source`), citation liée à l'option choisie,
+  `date_naissance` (identité hors git) au format du champ.
+- Essais réels : un site softgarden (7854) demandait une connexion une
+  fois l'email saisi (compte existant) et portait un FriendlyCaptcha, non
+  vus par l'essai → page relue après remplissage, anti-robot élargi ;
+  candidature laissée au candidat. Un site Teamtailor (7858) : case stylée
+  (cochée par son libellé), puis trois envois réels incertains : adresse
+  tapée sans choisir la suggestion (corrigé : suggestion aux mêmes
+  numéros), puis réponse du site tracée (`POST /applications → 200`) et
+  formulaire revenu vide. L'envoi à la main du candidat montre la même
+  chose : ce site n'affiche aucune confirmation. Choix de l'utilisateur :
+  « formulaire accepté puis vidé » vaut preuve. 7858 marquée envoyée à la
+  main ; doublons possibles chez l'employeur. Site remis en essai.
+- Deux remises à zéro d'un envoi incertain, sur déclaration du candidat
+  (aucun mail de confirmation), tracées `resoumission`.
+
 **Pas fait :**
-- Soumetteur ATS générique (mapping des champs par `claude -p`).
+- Aucun site ATS en réel pour l'instant (`SUBMIT_REAL=hellowork,jobup`).
+- Un envoi incertain ne se rouvre qu'à la main (base) : pas de geste
+  « rien n'est parti » dans le bot.

@@ -946,6 +946,8 @@ candidat (`applications.trace`).
 | `run.py` | Garde-fous, choix du soumetteur, mode, enregistrement. `python -m apply.submit.run --job-id N [--essai]`. |
 | `hellowork.py` | Formulaire de candidature HelloWork, session connectée. |
 | `jobup.py` | Formulaire de candidature jobup.ch (offres sans lien externe), session connectée. |
+| `ats.py` | Soumetteur générique des sites externes (ATS des employeurs) : champs lus dans la page, sources choisies par `claude -p`, valeurs posées par Python, plusieurs étapes. |
+| `form.py` | Lecture et remplissage d'un formulaire quelconque : champs marqués `data-ja-key`, boutons, erreurs visibles, cases stylées, listes cachées, adresses à suggestions. |
 | `answers.py` | Réponses aux questions d'un formulaire : candidat, mémoire commune, profil cité et contrôlé, sinon question sur Telegram. |
 | `browser.py` | Chrome installé, un profil par site dans `applications/.navigateur/<site>/` (hors git). |
 | `login.py` | `python -m apply.submit.login hellowork` : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
@@ -960,7 +962,8 @@ le navigateur travaille.
 **Modes.** Essai par défaut : formulaire rempli, captures, pas de clic
 final, statut inchangé (événement `essai_soumission`). Réel seulement pour
 les soumetteurs listés dans `SUBMIT_REAL` (`.env`), après avoir vu leurs
-captures. Issues en réel : `envoyee` (page de confirmation + capture, sinon
+captures ; pour le soumetteur ATS, site par site (`ats:<domaine>`, par
+exemple `ats:exemple.com`), chaque nouveau site démarrant en essai. Issues en réel : `envoyee` (page de confirmation + capture, sinon
 refusé), `a_completer` (bloqué avant l'envoi), `incertain` (clic fait, pas
 de confirmation) qui devient `a_completer` avec la raison et n'est **jamais**
 relancé, pour ne pas postuler deux fois.
@@ -1004,6 +1007,53 @@ depuis le compte, hors agent) : `a_completer` avec cette raison, jamais
 `envoyee` (la preuve n'est pas celle du soumetteur) ; le candidat vérifie
 et marque l'envoi lui-même.
 
+**ATS générique** (`ats.py`, `form.py`). Pour les offres qui renvoient vers
+le site de l'employeur (hors LinkedIn, HelloWork et jobup, qui ont leurs
+soumetteurs). Le bot suit « Postuler » (deux fois au plus, nouvel onglet
+compris) jusqu'à un formulaire, refuse les cookies facultatifs et ignore
+les boutons de connexion tierce (« Postuler via LinkedIn »). Puis, page
+par page (6 au plus) :
+
+1. `form.py` lit les champs dans le navigateur (libellé, type, obligatoire,
+   options) et les marque `data-ja-key`. Champ mot de passe, contrôle
+   anti-robot (reCAPTCHA, hCaptcha, Turnstile, FriendlyCaptcha…) →
+   `a_completer`, jamais contourné.
+2. `claude -p` reçoit cette description, **sans aucune valeur**, et associe
+   chaque champ à une **source** d'une liste fermée : coordonnée du profil
+   (`prenom`, `email`, `adresse`, `date_naissance`…), `provenance` (le site
+   où l'offre a été trouvée, depuis `jobs.source`), `cv`, `lettre_pdf`,
+   `lettre_texte`, `question`, `consentement_obligatoire` /
+   `consentement_facultatif`, `ignorer`. La page est une donnée : une
+   consigne qui s'y trouve ne s'applique pas.
+3. Python contrôle l'association (type compatible avec la source) et pose
+   lui-même les valeurs, puis les relit sur la page. Une case obligatoire
+   est cochée, une facultative jamais. Un fichier obligatoire non reconnu,
+   une lettre plus longue que le champ (jamais tronquée), une valeur que la
+   page ne garde pas → `a_completer`. La date de naissance
+   (`identity.yaml`, hors git) prend le format du champ : ISO pour un
+   sélecteur, sinon celui du libellé (jj.mm.aaaa, JJ/MM/AAAA, MM/DD/YYYY),
+   sinon l'usage de la zone (points en Suisse). Un champ d'adresse à
+   suggestions (`role=combobox`) prend la **suggestion choisie** qui porte
+   les mêmes numéros (rue, code postal) : tapée seule, l'adresse laisse
+   vides les champs cachés (ville, code postal) et le site jette la
+   candidature sans rien dire. Aucune suggestion correspondante →
+   `a_completer`.
+4. Page remplie, relue : contrôle anti-robot apparu, connexion demandée
+   une fois l'email saisi (compte existant), erreur affichée →
+   `a_completer`, avant tout clic.
+5. « Suivant » s'il y en a un, sinon le bouton d'envoi : en essai, arrêt là
+   (« bouton … non cliqué ») ; un fichier n'est jamais téléversé en essai.
+
+Après le clic d'envoi, le bot attend une confirmation jusqu'à 16 s et note
+la réponse du site à la requête du formulaire (statut, début du texte).
+Confirmation lue → `envoyee`. Sinon, si le site a **accepté la requête du
+formulaire lui-même** (statut < 400, pas une requête de statistiques), sans
+erreur affichée, et que le formulaire est revenu vide (l'email n'y est
+plus) → `envoyee`, preuve « formulaire accepté puis vidé » avec la réponse
+et la capture : preuve plus faible qu'une confirmation, admise parce que
+certains sites n'en affichent aucune (un envoi à la main y montre la même
+chose). Sinon → envoi incertain.
+
 **Questions du formulaire** (règle 8, `answers.py`). Pour chaque question :
 réponse donnée par le candidat pour cette candidature
 (`applications.answers`), sinon mémoire commune
@@ -1017,7 +1067,10 @@ absent du profil ou non « maîtrisé » ne passe pas). Le reste devient
 l'issue `questions` : statut inchangé, événement `questions_posees`, une
 question par message Telegram avec ses options en boutons. Chaque réponse
 est gardée (`reponse_candidat`, mémoire commune) ; la dernière relance le
-soumetteur dans le même mode.
+soumetteur dans le même mode. Une question à texte libre (sans options) ou
+à plus de 8 options se répond en tapant (réponse forcée Telegram), jamais
+par le modèle. La mémoire commune ne garde jamais le salaire, redemandé à
+chaque offre.
 
 **Bot.** La notification dit d'avance ce que fera ✅ (essai, envoi réel, ou
 envoi à la main). Après ✅ confirmé, la soumission part dans un fil à part ;
@@ -1155,6 +1208,8 @@ au pire que l'offre en cours.
 | `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
 | `tests/test_bot.py` | `bot/` sans réseau (faux client Telegram, schéma jetable, horloge simulée) : boutons de 64 octets au plus, échappement, notif seulement si les PDF locaux sont la version en base et une fois par version, autre compte ignoré, ✅ en deux temps, version périmée refusée, validation `telegram` liée à l'empreinte, ❌, lot de 10 h et dossiers notifiés, `/preparer` pendant un lot, récap de 19 h unique, lot rattrapé le lendemain à 22 h |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
+| `tests/test_apply_submit.py` | `apply/submit/run.py`, HelloWork et jobup sur des pages synthétiques (`tests/fixtures/`) : garde-fous, essai sans clic, réel avec preuve, questions puis reprise, réponses tapées, resoumission |
+| `tests/test_apply_ats.py` | Soumetteur ATS sur des pages synthétiques (`tests/fixtures/ats_apply/`, servies par fichier ou par un serveur local) et un faux modèle : compatibilité source/type, plan de remplissage, consentements, date de naissance au format du champ, mode réel par site, questions, deux étapes, connexion et anti-robot, adresse à suggestions, site sans confirmation (accepté puis vidé → `envoyee`, erreur → incertain) |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
 (`tests/db_fixture.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un

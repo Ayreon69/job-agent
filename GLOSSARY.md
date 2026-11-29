@@ -184,8 +184,18 @@ voir `DOCUMENTATION.md`.
   `SUBMIT_REAL`.
 - **Essai** — une soumission en `dry_run` : formulaire rempli, captures,
   aucun envoi, statut inchangé.
+- **Source d'un champ** — ce qu'un champ de formulaire externe doit
+  recevoir, choisi par le modèle dans une liste fermée (`email`, `cv`,
+  `question`, `consentement_obligatoire`…). Le modèle choisit la source,
+  jamais la valeur : Python la pose.
 - **Envoi incertain** — clic final fait sans confirmation lue : la
-  candidature passe `a_completer` et n'est jamais resoumise.
+  candidature passe `a_completer` et n'est jamais resoumise
+  automatiquement. Seul le candidat, après vérification (pas de mail de
+  confirmation), peut la faire rouvrir ; c'est tracé.
+- **Formulaire accepté puis vidé** — la preuve d'envoi sur un site qui
+  n'affiche aucune confirmation : requête du formulaire acceptée (statut
+  < 400), aucune erreur, formulaire revenu vide. Plus faible qu'une page de
+  confirmation.
 - **Resoumission** — repasser au soumetteur une candidature qu'il a laissée
   `a_completer` avant son clic final, sur un geste du candidat (🔁 ou
   `/soumettre`). Ne pas confondre avec la **relance** (mail à J+7).
