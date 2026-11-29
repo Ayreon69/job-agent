@@ -12,7 +12,7 @@ détaillé : `DOCUMENTATION.md`.
 
 ## Profil candidat
 
-Data Analyst / Data Scientist, 3,5+ ans chez ECA Assurances (Lyon), Master
+Data Scientist (nombreuses missions de Data Analyst), 3,5+ ans chez ECA Assurances (Lyon), Master
 Économétrie & Statistiques (ISFA Lyon 1), préavis 3 mois. Détail :
 `scoring/profile/*.md` (hors git), seule source de vérité. Ne rien réinventer.
 Cible : rôles IA appliquée (agents, LLM, RAG) en priorité, postes data
@@ -39,13 +39,16 @@ jamais réinventées.
   ou des raisons personnelles d'un déménagement (trop personnel, décision du
   2026-11-29). En Suisse, seul le point pratique se dit (logement déjà
   disponible) ; formulation dans `scoring/profile/geography_rules.md`.
+- CV et lettre : un seul intitulé pour le poste actuel, Data Scientist ou
+  Data Analyst selon l'offre (`role_title`), jamais les deux ensemble
+  (décision du 2026-11-29, contrôlé par `apply/generate.py`).
 
 ## Environnement et pièges
 
 - Toujours `.venv/Scripts/python.exe`, jamais le Python global (`chromadb` et
   `mistralai` ont des dépendances `opentelemetry` incompatibles).
 - Tests hors ligne (Postgres jetable via `pgserver` ou `TEST_DATABASE_URL`) :
-  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot; do .venv/Scripts/python.exe tests/test_$t.py; done`
+  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot apply_submit; do .venv/Scripts/python.exe tests/test_$t.py; done`
   Ne pas lancer en routine `test_generation.py` (lit Neon, appelle Mistral) ni
   `test_llm_retry_live.py` (consomme du quota).
 - `DATABASE_URL` pointe sur la **vraie base** (Neon). `scraper.run`,

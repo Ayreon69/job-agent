@@ -22,6 +22,7 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 API = "https://api.telegram.org"
+MIME = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg"}
 
 
 class TelegramError(RuntimeError):
@@ -61,9 +62,13 @@ class TelegramClient:
                          disable_web_page_preview=True, reply_markup=reply_markup)
 
     def send_documents(self, chat_id: int, paths: list[Path]) -> list[dict]:
-        """Several files as one album (sendMediaGroup, 2 to 10 files)."""
+        """Files as documents (no compression: a full-page capture stays
+        readable). One file: sendDocument; 2 to 10: one album."""
+        files = {f"f{i}": (p.name, p.read_bytes(), MIME.get(p.suffix.lower(), "application/octet-stream"))
+                 for i, p in enumerate(paths)}
+        if len(paths) == 1:
+            return [self.call("sendDocument", files={"document": files["f0"]}, chat_id=chat_id)]
         media = [{"type": "document", "media": f"attach://f{i}"} for i in range(len(paths))]
-        files = {f"f{i}": (p.name, p.read_bytes(), "application/pdf") for i, p in enumerate(paths)}
         return self.call("sendMediaGroup", files=files, chat_id=chat_id, media=media)
 
     def edit_message(self, chat_id: int, message_id: int, text: str, reply_markup: dict | None = None) -> dict:

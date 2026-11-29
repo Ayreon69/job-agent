@@ -77,6 +77,10 @@ Si l'offre n'en contient aucune, quote est une chaîne vide et la lettre reste s
 8. Lettre : 250 à 400 mots au total, sans formules creuses (« dynamique et motivé », \
 « passionné par », « team player »...), chaque affirmation sur le candidat vérifiable dans le profil.
 9. Tout le texte produit est en {language}. Les noms propres et les outils gardent leur nom.
+10. role_title : l'intitulé du poste actuel pour CETTE offre, un seul, parmi ceux proposés. Le CV \
+l'affiche. Dans tout le texte (bandeau, profil, lettre), le poste actuel porte cet intitulé et \
+lui seul : jamais les deux intitulés ensemble (« Data Analyst / Data Scientist »), jamais l'autre \
+pour se présenter.
 """
 
 FEEDBACK_PROMPT = """
@@ -123,11 +127,14 @@ def schema(identity: Identity) -> dict:
     string = {"type": "string"}
     bullet = {"type": "object", "additionalProperties": False, "required": ["lead", "text", "chunk_id"],
               "properties": {"lead": string, "text": string, "chunk_id": {"type": "string", "enum": exp_chunks}}}
+    required = ["headline", "summary", "key_points", "experience", "projects", "skills", "letter",
+                "company_fact", "injection_suspected", "injection_note"]
+    titles = {"role_title": {"type": "string", "enum": identity.title_choices}} if identity.title_choices else {}
     return {
         "type": "object", "additionalProperties": False,
-        "required": ["headline", "summary", "key_points", "experience", "projects", "skills", "letter",
-                     "company_fact", "injection_suspected", "injection_note"],
+        "required": (["role_title"] if titles else []) + required,
         "properties": {
+            **titles,
             "headline": string,
             "summary": string,
             "key_points": {"type": "array", "minItems": 4, "maxItems": 6, "items": string},
@@ -170,7 +177,12 @@ def build_prompt(offer: dict, analysis: dict, profile: Profile, identity: Identi
     facts = "\n\n".join(f"[{c.id}]\n{c.text}" + (f"\nTags: {', '.join(c.tags)}" if c.tags else "")
                         for c in profile.dossier_facts)
     tone = profile.tone_rule(zone)
-    jobs = "\n".join(f"- job_key={e['key']} : {e['company']}, {e['title']['fr']} ({e['dates']['fr']}) ; "
+    def job_title(e: dict) -> str:
+        if e is identity.data["experience"][0] and identity.title_choices:
+            return "intitulé à choisir pour cette offre (role_title) : " + " ou ".join(identity.title_choices)
+        return e["title"]["fr"]
+
+    jobs = "\n".join(f"- job_key={e['key']} : {e['company']}, {job_title(e)} ({e['dates']['fr']}) ; "
                      f"chunks : {', '.join(e['chunks'])}" for e in identity.data["experience"])
     return f"""<profil>
 Ancienneté dans l'emploi actuel à ce jour : {identity.seniority_years(today)} ans.
@@ -294,6 +306,47 @@ def check_dossier(raw: dict, offer: dict, profile: Profile, identity: Identity, 
     detected = offer_language(letter["subject"], " ".join(letter["paragraphs"]))
     if detected != lang:
         issues.append(Issue("langue_texte", f"lettre en {detected}, attendu {lang}", "lettre"))
+    issues += check_role_title(raw, identity)
+    return issues
+
+
+def all_texts(raw: dict) -> list[tuple[str, str]]:
+    """(where, text) for every piece of text of a dossier."""
+    letter = raw["letter"]
+    texts = [("headline", raw["headline"]), ("summary", raw["summary"])]
+    texts += [(f"point clé {i + 1}", p) for i, p in enumerate(raw["key_points"])]
+    texts += [(f"{e['job_key']} puce {i + 1}", f"{b['lead']} : {b['text']}")
+              for e in raw["experience"] for i, b in enumerate(e["bullets"])]
+    texts += [(f"projet {i + 1}", f"{p['name']} : {p['text']}") for i, p in enumerate(raw["projects"])]
+    texts += [(f"compétences « {s['category']} »", s["terms"]) for s in raw["skills"]]
+    texts += [(f"lettre partie {i + 1}", part) for i, part in
+              enumerate([letter["subject"], letter["greeting"], *letter["paragraphs"], letter["closing"]])]
+    return texts
+
+
+def check_role_title(raw: dict, identity: Identity) -> list[Issue]:
+    """One title for the current job, the chosen one (decision of the
+    2026-11-29): never « Data Analyst / Data Scientist », never the other
+    title to introduce oneself. A certification's name (« Associate Data
+    Analyst ») is not a job title and is not affected."""
+    choices = identity.title_choices
+    if not choices:
+        return []
+    chosen = raw.get("role_title")
+    if chosen not in choices:
+        return [Issue("intitule", f"role_title {chosen!r} hors de {choices}", "role_title")]
+    names = "|".join(re.escape(fold(c)) for c in choices)
+    together = re.compile(rf"(?:{names})\s*(?:/|&|\+|,|-|\bet\b|\bou\b|\band\b|\bor\b)\s*(?:{names})")
+    others = "|".join(re.escape(fold(c)) for c in choices if c != chosen)
+    as_other = re.compile(rf"(?:\bcomme\b|\ben tant que\b|\bposte de\b|\bje suis\b|\bas an?\b|\bi am an?\b|"
+                          rf"\bi work as an?\b|\brole of\b)\s+(?:{others})\b")
+    issues = []
+    for where, text in all_texts(raw):
+        folded = fold(text)
+        if together.search(folded):
+            issues.append(Issue("intitule", f"les deux intitulés ensemble, un seul : {chosen}", where))
+        elif as_other.search(folded):
+            issues.append(Issue("intitule", f"présenté avec l'autre intitulé, choisi : {chosen}", where))
     return issues
 
 

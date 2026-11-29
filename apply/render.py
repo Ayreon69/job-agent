@@ -60,13 +60,23 @@ def place_and_date(identity: Identity, zone: str, lang: str, today: date) -> str
     return f"{city}, {today.day} {month} {today.year}"
 
 
+def jobs_for(dossier: dict, identity: Identity) -> list[dict]:
+    """The experience entries, the current job titled with the dossier's
+    role_title when identity.yaml offers a choice (one title, never both)."""
+    jobs = [dict(j) for j in identity.data["experience"]]
+    chosen = dossier.get("role_title")
+    if chosen and chosen in identity.title_choices:
+        jobs[0]["title"] = {"fr": chosen, "en": chosen}
+    return jobs
+
+
 def _context(dossier: dict, identity: Identity, zone: str, lang: str, company: str, today: date) -> dict:
     if lang not in LABELS:
         raise ValueError(f"langue non gérée par le gabarit : {lang}")
     return {
         "d": dossier, "id": identity.data, "lang": lang, "t": LABELS[lang],
         "address": identity.address(zone), "swiss": zone in SWISS_ZONES,
-        "jobs": identity.data["experience"], "company": company,
+        "jobs": jobs_for(dossier, identity), "company": company,
         "place_and_date": place_and_date(identity, zone, lang, today),
         "css": (TEMPLATES / "style.css").read_text(encoding="utf-8"),
     }

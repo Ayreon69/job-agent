@@ -42,6 +42,7 @@ PARAGRAPH = ("J'automatise des reportings en Python et je construis des tableaux
              "équipes métier qui en ont besoin chaque semaine, avec une attention constante à la qualité des "
              "données, à la clarté des indicateurs et à la façon dont les équipes les utilisent ensuite. ") * 2
 GOOD = {
+    "role_title": "Data Analyst",
     "headline": "Data Analyst · SQL, Python",
     "summary": "Data Analyst depuis 4 ans, SQL et Python au quotidien.",
     "key_points": ["SQL maîtrisé", "Python", "Power BI", "Automatisation"],
@@ -174,6 +175,24 @@ def test_prompt_and_schema() -> None:
     items = s["properties"]["experience"]["items"]["properties"]["bullets"]["items"]
     assert items["properties"]["chunk_id"]["enum"] == ["achievements::realisation_deux",
                                                        "achievements::realisation_un"]
+
+
+def test_one_role_title_only() -> None:
+    both = copy.deepcopy(GOOD)
+    both["letter"]["paragraphs"][1] = "Je suis Data Analyst / Data Scientist chez ACME. " + PARAGRAPH
+    assert "intitule:les deux intitulés ensemble, un seul : Data Analyst" in issues_of(both), issues_of(both)
+    other = copy.deepcopy(GOOD)
+    other["summary"] = "En tant que Data Scientist, SQL et Python au quotidien."
+    assert any(i.startswith("intitule:présenté avec l'autre") for i in issues_of(other)), issues_of(other)
+    certif = copy.deepcopy(GOOD)
+    certif["summary"] = "Certifications Associate Data Analyst et Associate Data Scientist, SQL et Python."
+    assert not any(i.startswith("intitule") for i in issues_of(certif)), issues_of(certif)
+    missing = copy.deepcopy(GOOD)
+    missing["role_title"] = "Data Engineer"
+    assert any(i.startswith("intitule:role_title") for i in issues_of(missing)), issues_of(missing)
+    assert schema(IDENT)["properties"]["role_title"]["enum"] == ["Data Scientist", "Data Analyst"]
+    assert "role_title" in schema(IDENT)["required"]
+    assert "Data Scientist ou Data Analyst" in build_prompt(OFFER, ANALYSIS, PROFILE, IDENT, "rhone_alpes", TODAY)
 
 
 def main() -> None:

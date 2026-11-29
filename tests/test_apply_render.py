@@ -47,6 +47,16 @@ def test_cv_html_french() -> None:
     assert '"Segoe UI"' in html                 # CSS non échappé
 
 
+def test_cv_role_title_is_the_chosen_one() -> None:
+    ident = load_identity(EXAMPLE)
+    analyst = render_html("cv", {**DOSSIER, "role_title": "Data Analyst"}, ident, "rhone_alpes", "fr", "ACME", TODAY)
+    assert '<div class="role">Data Analyst</div>' in analyst and "Data Analyst / Data Scientist" not in analyst
+    default = render_html("cv", DOSSIER, ident, "rhone_alpes", "fr", "ACME", TODAY)   # dossier d'avant le choix
+    assert '<div class="role">Data Scientist</div>' in default
+    odd = render_html("cv", {**DOSSIER, "role_title": "CEO"}, ident, "rhone_alpes", "fr", "ACME", TODAY)
+    assert '<div class="role">Data Scientist</div>' in odd                            # hors choix : ignoré
+
+
 def test_cv_html_english_swiss() -> None:
     html = render_html("cv", DOSSIER, load_identity(EXAMPLE), "suisse_romande", "en", "ACME", TODAY)
     assert "Key strengths" in html and "<b>Automatisation:</b>" in html

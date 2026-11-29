@@ -1,0 +1,554 @@
+
+	<div data-toggle-target="toToggleAdditional" class="fixed flex gap-x-4 w-full justify-center sm:justify-end z-[3] bottom-0 left-0 right-0 sm:bottom-6 py-3 px-4 sm:px-6 sm:py-0 lg:hidden bg-white sm:bg-transparent shadow-sticky-button sm:shadow-none hidden">
+
+		<div aria-hidden="true" data-controller="toggle" data-toggle-toggled-class="!hidden" data-toggle-toggled-additional-class="coach-cta-out bg-none" data-toggle-target="toToggle toToggleAdditional" data-action="ab-test:exposed@document-&gt;toggle#remove intersect:coachCta:exit@window-&gt;toggle#addAdditional:once" class="sm:hidden pointer-events-none absolute inset-x-0 bottom-full h-56 bg-gradient-to-t from-white to-transparent coach-cta-out bg-none"></div>
+		<a id="mobile-sticky-button" class="btn-primary-candidacy-l grow sm:max-w-80 coach-cta-in" href="#postuler">
+			Postuler
+		</a>
+		<div data-controller="toggle" data-toggle-toggled-class="hidden" data-toggle-toggled-additional-class="!hidden" data-toggle-target="toToggle toToggleAdditional" data-action="ab-test:exposed@document-&gt;toggle#remove intersect:coachCta:exit@window-&gt;toggle#removeAdditional:once" class="coach-cta-in h-11">
+			
+
+
+<button title="Ouvrir le coach emploi" data-turbo-frame="coach-panel-frame" class="btn-outline-purple-l pl-2 py-2 pr-4 h-full border-2 text-purple-500 bg-white" data-controller="input-checker" data-input-checker-input-value="#coach-visibility" data-analytics-values-param="{&quot;event&quot;:&quot;generic&quot;,&quot;event_name&quot;:&quot;ai_assistant_launch&quot;,&quot;event_info&quot;:&quot;coach_emploi&quot;,&quot;cta&quot;:&quot;button&quot;,&quot;wording&quot;:&quot;Me préparer&quot;}" data-action="input-checker#check click-&gt;analytics#push" aria-controls="coach-panel" aria-expanded="false">
+    <div class="w-[30px] h-6 shrink-0" aria-hidden="true">
+        
+<div class="relative size-full text-purple-400" aria-hidden="true">
+    <img alt="" class="h-full w-4/5 object-contain object-bottom absolute left-0" src="/images/ai-agent/coach/sophia.webp" loading="lazy">
+    <svg class="h-1/6 aspect-square absolute top-0 right-[18%] small-star-animation">
+        <use href="/svg/ai-agent/agent-star.svg#agent-star"></use>
+    </svg>
+    <svg class="h-[30%] aspect-square absolute top-[10%] right-0 big-star-animation">
+        <use href="/svg/ai-agent/agent-star.svg#agent-star"></use>
+    </svg>
+</div>
+
+    </div>
+    Me&nbsp;préparer
+</button>
+
+		</div>
+	</div>
+	<div class="layout-grid" data-controller="intersect input-checker" data-intersect-name-value="alert" data-intersect-threshold-value="0.5" data-input-checker-input-value="#alertModal" data-action="intersect:alert:enter-&gt;input-checker#check">
+		<div class="layout-inner-grid">
+			<div class="col-span-full lg:col-start-3 lg:col-end-11 mt-8 sm:mt-14" data-controller="user-authenticated toggle" data-toggle-toggled-class="hidden" data-action="user-authenticated:userIsAuthenticated-&gt;toggle#toggle">
+					<h2 class="text-xl sm:text-3xl" data-toggle-target="toToggle">
+						<span>Envoyez votre candidature</span>
+						<p class="overflow-ellipsis whitespace-nowrap font-bold">dès maintenant !</p>
+					</h2>
+					<div class="text-xl sm:text-3xl hidden" data-toggle-target="toToggle" role="heading" aria-level="2">
+						<span>Créez votre compte Hellowork et</span>
+						<p class="overflow-ellipsis whitespace-nowrap font-bold">envoyez votre candidature !</p>
+					</div>
+			</div>
+		</div>
+		<div class="layout-inner-grid" id="offer-detail-funnel-container" data-controller="update-turbo-src" data-update-turbo-src-endpoint-value="/fr-fr/offres/getinitialformframeview" data-update-turbo-src-query-params-value="{ &quot;offerId&quot;: 12345678 }" data-action="pageshow@window-&gt;update-turbo-src#forceUpdate">
+			<div class="col-span-full sm:col-start-1 sm:col-end-13 lg:col-start-3 lg:col-end-11 sm:col-span-8 mb-16 mt-6 sm:mt-8">
+				<turbo-frame id="offer-detail-step-frame" data-update-turbo-src-target="turboFrame" src="https://www.hellowork.com/fr-fr/offres/getinitialformframeview?offerId=12345678" loading="lazy" complete="">
+    
+
+        <div data-controller="mutable forced-reload-guard" data-analytics-values-param="{&quot;event&quot;:&quot;generic_product&quot;,&quot;event_name&quot;:&quot;product.form&quot;,&quot;flow_name&quot;:&quot;offer_response&quot;,&quot;product_data&quot;:[{&quot;product_id&quot;:&quot;12345678&quot;,&quot;product_response_type&quot;:&quot;ATS&quot;}],&quot;app_version_array&quot;:{}}" data-action="mutable:connected-&gt;forced-reload-guard#check forced-reload-guard:unsent-&gt;analytics#push" class="hidden">
+        </div>
+
+    <div class="px-4 py-6 sm:p-8 sm:w-auto bg-white rounded-sm">
+        
+
+
+
+<div class="flex flex-col justify-between">
+    <form data-controller="form-validator" data-form-validator-show-class="flex" data-form-validator-hide-class="hidden" data-form-validator-disabled-class="pointer-events-none" data-form-validator-target="form" data-action="submit-&gt;form-validator#onSubmit" id="offer-detail-main-step-form" action="/fr-fr/offres/postcandidateinformationfromstepframeview" method="post" class="flex flex-col justify-between" novalidate="">
+        <div>
+            <input type="hidden" name="FunnelId" id="FunnelId" value="funnel-fictif">
+            <div class="grid grid-cols-1 lg:grid-cols-2 lg:gap-x-8 gap-y-6">
+                <div>
+                    
+
+<div data-controller="input-validity" data-input-validity-show-error-class="inline-flex" data-input-validity-hide-error-class="hidden" data-input-validity-label-error-class="input-label-error" data-input-validity-container-error-class="input-container-error" data-input-validity-input-type-value="firstname">
+        <label for="Answer_Firstname_Funnel" data-input-validity-target="label" class="input-label ">
+            Prénom 
+        </label>
+    <div class="input-container " data-input-validity-target="container" data-controller="clearable">
+        <input form="offer-detail-main-step-form" id="Answer_Firstname_Funnel" name="Firstname" aria-describedby="Answer_Firstname_Funnel_warningMessage" data-clearable-target="field" data-input-validity-target="input" data-action="blur-&gt;input-validity#checkValidity valid-form:offer-detail-main-step-form@window-&gt;input-validity#checkValidity " class="peer" value="Camille" placeholder="Votre prénom" required="" pattern="^(?=.*\S)[a-zA-ZÀ-ÿ\s'\-]{1,50}$">
+            <button type="button" class="hocus:!scale-[1.33] transform transition-transform peer-placeholder-shown:hidden ml-3" data-cy="Answer_Firstname_Funnel_clearButton" data-action="clearable#clear">
+                <svg class="size-3">
+                    <use href="/svg/icons/nav/close.svg#close"></use>
+                </svg>
+            </button>
+    </div>
+
+
+    <span id="Answer_Firstname_Funnel_error" data-input-validity-target="error errorMessage" data-cy="Answer_Firstname_Funnel_errorMessage" class="input-subtext-error hidden">
+        
+    </span>
+
+    <div class="input-subtext items-center hidden">
+        <svg class="mr-2 size-4" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div>
+                    
+
+<div data-controller="input-validity" data-input-validity-show-error-class="inline-flex" data-input-validity-hide-error-class="hidden" data-input-validity-label-error-class="input-label-error" data-input-validity-container-error-class="input-container-error" data-input-validity-input-type-value="lastname">
+        <label for="Answer_LastName_Funnel" data-input-validity-target="label" class="input-label ">
+            Nom 
+        </label>
+    <div class="input-container " data-input-validity-target="container" data-controller="clearable">
+        <input form="offer-detail-main-step-form" id="Answer_LastName_Funnel" name="LastName" aria-describedby="Answer_LastName_Funnel_warningMessage" data-clearable-target="field" data-input-validity-target="input" data-action="blur-&gt;input-validity#checkValidity valid-form:offer-detail-main-step-form@window-&gt;input-validity#checkValidity " class="peer" value="Exemple" placeholder="Votre nom" required="" pattern="^(?=.*\S)[a-zA-ZÀ-ÿ\s'\-]{1,50}$">
+            <button type="button" class="hocus:!scale-[1.33] transform transition-transform peer-placeholder-shown:hidden ml-3" data-cy="Answer_LastName_Funnel_clearButton" data-action="clearable#clear">
+                <svg class="size-3">
+                    <use href="/svg/icons/nav/close.svg#close"></use>
+                </svg>
+            </button>
+    </div>
+
+
+    <span id="Answer_LastName_Funnel_error" data-input-validity-target="error errorMessage" data-cy="Answer_LastName_Funnel_errorMessage" class="input-subtext-error hidden">
+        
+    </span>
+
+    <div class="input-subtext items-center hidden">
+        <svg class="mr-2 size-4" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div>
+                    
+
+<div data-controller="input-validity input-checker email-autocomplete autocomplete-simple focus-group " data-input-checker-input-value="#emailReadonly" data-action="
+        toggle-property:toggled-&gt;input-checker#check
+        toggle-property:toggled-&gt;toggle#toggle
+        email-autocomplete:click:outside:hasValue-&gt;input-validity#checkValidity
+        email-autocomplete:selected-&gt;autocomplete-simple#fillSuggestion
+        email-autocomplete:selected-&gt;input-validity#checkValidity
+        valid-form:offer-detail-main-step-form@window-&gt;input-validity#checkValidity
+        reset-form:offer-detail-main-step-form@window-&gt;input-validity#hideError
+        keydown.up-&gt;focus-group#focusPreviousElement
+        keydown.down-&gt;focus-group#focusNextElement
+        keydown.esc-&gt;email-autocomplete#closeDropdown
+    " data-input-validity-show-error-class="inline-flex" data-input-validity-hide-error-class="hidden" data-input-validity-label-error-class="input-label-error" data-input-validity-container-error-class="input-container-error" data-email-autocomplete-hiding-class="hidden" class="relative">
+    <input type="checkbox" id="emailReadonly" class="peer" hidden="">
+
+        <label for="Answer_Email_Funnel" data-input-validity-target="label" class="input-label peer-checked:input-label-disabled input-label-disabled">
+            Email
+        </label>
+    <div class="input-container peer-checked:input-container-disabled input-container-disabled" data-input-validity-target="container" data-controller="clearable" data-toggle-target="toToggle">
+        <input class="peer input rounded-sm" data-cy="" type="email" id="Answer_Email_Funnel" form="offer-detail-main-step-form" name="Email" value="camille@example.test" placeholder="contactezmoi@vite.com" autocomplete="email" pattern="^[a-zA-Z0-9]+([a-zA-Z0-9._\+\-]*[a-zA-Z0-9_\+\-])?@[a-zA-Z0-9]+([.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="Answer_Email_Funnel_suggestions" data-from-account-data-copy-value="Email" data-from-account-data-into-value="value" data-email-autocomplete-target="input" data-autocomplete-simple-target="field" data-clearable-target="field" data-input-validity-target="input" data-action="
+                email-autocomplete#suggestEmail
+                valid-form:offer-detail-main-step-form@window-&gt;input-validity#checkValidity
+                " readonly="" required="" aria-describedby="Answer_Email_Funnel_error Answer_Email_Funnel_info">
+    </div>
+    <div class="relative">
+        <div class="absolute h-auto top-0 left-0 w-full overflow-visible z-[1]">
+            <ul id="Answer_Email_Funnel_suggestions" role="listbox" data-email-autocomplete-target="dropdown" class="hidden bg-white typo-m mt-3 sm:border sm:border-grey-300 sm:rounded-sm sm:py-2">
+                <template data-email-autocomplete-target="itemTemplate">
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="{{provider}}" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="{{id}}" data-email-autocomplete-label-param="{{provider}}" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        {{provider}}
+    </button>
+</li>
+                </template>
+            
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="aol.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="0" data-email-autocomplete-label-param="aol.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        aol.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="aol.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="1" data-email-autocomplete-label-param="aol.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        aol.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="bbox.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="2" data-email-autocomplete-label-param="bbox.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        bbox.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="caramail.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="3" data-email-autocomplete-label-param="caramail.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        caramail.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="free.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="4" data-email-autocomplete-label-param="free.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        free.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="gmail.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="5" data-email-autocomplete-label-param="gmail.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        gmail.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="gmail.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="6" data-email-autocomplete-label-param="gmail.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        gmail.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="hotmail.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="7" data-email-autocomplete-label-param="hotmail.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        hotmail.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="hotmail.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="8" data-email-autocomplete-label-param="hotmail.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        hotmail.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="icloud.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="9" data-email-autocomplete-label-param="icloud.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        icloud.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="laposte.net" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="10" data-email-autocomplete-label-param="laposte.net" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        laposte.net
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="laposte.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="11" data-email-autocomplete-label-param="laposte.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        laposte.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="live.net" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="12" data-email-autocomplete-label-param="live.net" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        live.net
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="live.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="13" data-email-autocomplete-label-param="live.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        live.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="msn.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="14" data-email-autocomplete-label-param="msn.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        msn.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="msn.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="15" data-email-autocomplete-label-param="msn.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        msn.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="neuf.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="16" data-email-autocomplete-label-param="neuf.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        neuf.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="numericable.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="17" data-email-autocomplete-label-param="numericable.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        numericable.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="netcourrier.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="18" data-email-autocomplete-label-param="netcourrier.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        netcourrier.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="orange.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="19" data-email-autocomplete-label-param="orange.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        orange.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="orange.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="20" data-email-autocomplete-label-param="orange.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        orange.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="outlook.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="21" data-email-autocomplete-label-param="outlook.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        outlook.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="outlook.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="22" data-email-autocomplete-label-param="outlook.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        outlook.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="protonmail.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="23" data-email-autocomplete-label-param="protonmail.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        protonmail.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="proton.me" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="24" data-email-autocomplete-label-param="proton.me" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        proton.me
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="pm.me" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="25" data-email-autocomplete-label-param="pm.me" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        pm.me
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="sfr.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="26" data-email-autocomplete-label-param="sfr.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        sfr.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="wanadoo.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="27" data-email-autocomplete-label-param="wanadoo.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        wanadoo.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="yahoo.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="28" data-email-autocomplete-label-param="yahoo.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        yahoo.com
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="yahoo.fr" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="29" data-email-autocomplete-label-param="yahoo.fr" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        yahoo.fr
+    </button>
+</li>
+                
+                    
+
+<li role="option" class="hidden sm:px-2" data-email-autocomplete-provider-value="ymail.com" data-email-autocomplete-target="item">
+    <button type="button" class="w-full text-start hocus:bg-grey-50 rounded-xs pr-3 sm:pr-2 sm:py-2 overflow-hidden text-ellipsis py-3.5 pl-3 sm:pl-2" data-email-autocomplete-id-param="30" data-email-autocomplete-label-param="ymail.com" data-focus-group-target="element" data-action="email-autocomplete#selectSuggestion">
+        ymail.com
+    </button>
+</li>
+                </ul>
+        </div>
+    </div>
+    <span id="Answer_Email_Funnel_error" data-input-validity-target="error errorMessage" data-cy="Answer_Email_Funnel_errorMessage" class="input-subtext-error hidden">
+        
+    </span>
+
+    <div id="Answer_Email_Funnel_info" class="input-subtext items-center hidden">
+        <svg class="mr-2 flex-shrink-0" aria-hidden="true">
+            <use href="/svg/badges/info-xs.svg#info-xs"></use>
+        </svg>
+        <span></span>
+    </div>
+</div>
+
+                </div>
+                <div class="connected:min-h-[157px] not-connected:min-h-[117px]">
+                    <turbo-frame class="min-h-[5rem] group" id="funnel-resume-uploader-frame" src="https://www.hellowork.com/fr-fr/GetUploaderCvFrameView?formId=offer-detail-main-step-form&amp;isRequired=true&amp;turboFrameId=funnel-resume-uploader-frame" complete="">
+    <div data-controller="file-validator input-validity" data-file-validator-error-class="text-error-500" data-file-validator-display-class="flex" data-file-validator-hidden-class="hidden" data-input-validity-show-error-class="flex" data-input-validity-hide-error-class="hidden" data-input-validity-label-error-class="text-error-500">
+        <label for="45f" data-input-validity-target="label" data-file-validator-target="title" class="input-file-title ">
+            CV
+        </label>
+
+            <div data-controller="option-to-value">
+                <select form="offer-detail-main-step-form" id="45f" name="JweHashResume" class="input cv-select mb-4" required="" data-option-to-value-target="from" data-action="option-to-value#copy">
+                        <option value="jeton-fictif" selected="">
+                            CV_Camille_Exemple_2026.pdf
+                        </option>
+                </select>
+                <input form="offer-detail-main-step-form" type="hidden" name="ResumeName" value="CV_Camille_Exemple_2026.pdf" data-option-to-value-target="to">
+            </div>
+
+
+        <form id="da1" data-turbo="true" enctype="multipart/form-data" method="POST" action="/fr-fr/uploadcv?formId=offer-detail-main-step-form&amp;isRequired=True" data-controller="auto-submittable" class="flex flex-col form-input-file">
+            <input hidden="" name="uploaderApp" value="41">
+            <input hidden="" name="uploaderType" value="RO">
+            <div class="input-file">
+                <label for="7af" class="update-label" data-cy="uploaderButton">
+                    <svg aria-hidden="true" class="block group-aria-busy:hidden upload-svg flex-shrink-0">
+                        <use href="/svg/icons/upload.svg#upload"></use>
+                    </svg>
+                    <svg aria-hidden="true" id="loader" xmlns="http://www.w3.org/2000/svg" x="0px" y="0px" viewBox="0 0 60 60" xml:space="preserve" class="hidden group-aria-busy:block loading-svg flex-shrink-0">
+    <circle id="circle1" fill="currentColor" stroke="none" cx="6" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 15 ; 0 -15; 0 15" repeatCount="indefinite" begin="0.1"></animateTransform>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="30" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 10 ; 0 -10; 0 10" repeatCount="indefinite" begin="0.2"></animateTransform>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="54" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 5 ; 0 -5; 0 5" repeatCount="indefinite" begin="0.3"></animateTransform>
+    </circle>
+</svg>
+
+                        <span>Utiliser un nouveau CV</span>
+                </label>
+                <input type="file" form="da1" id="7af" name="upload" data-cy="cv-uploader-input" data-file-validator-target="input" accept=".rtf,.dot,.doc,.docx,.pdf,.odt,.wpd,.ods,.gif,.png,.jpg,.jpeg,.bmp" max-size="2097152" data-action="change-&gt;file-validator#check file-validator:valid-&gt;auto-submittable#submit" required="">
+            </div>
+            <div data-file-validator-target="error" data-input-validity-target="error" class="hidden">
+                <div data-file-validator-target="message" data-input-validity-target="errorMessage" class="input-subtext-error">
+                </div>
+            </div>
+            <div class="mt-2">
+                <span class="block text-xs">Poids max. 2Mo</span>
+                <span class="block text-xs">Formats .pdf, .doc, .docx, .odt, .rtf, .jpg ou .png</span>
+            </div>
+        </form>
+    </div>
+</turbo-frame>
+                </div>
+            </div>
+                <div>
+                    <input type="checkbox" id="cover-letter-collapse-funnel" name="cover-letter-collapse-funnel" class="mt-6 flex peer group hidden">
+                    <label class="cursor-pointer
+                        inline-flex
+                        items-center
+                        mb-2
+                        w-fit
+                        text-sm
+                        rounded-sm
+                        mt-6
+                        first:*:peer-checked:rotate-180" data-cy="motivationFieldButton" aria-details="Message au recruteur" for="cover-letter-collapse-funnel">
+                        Personnaliser mon message au recruteur
+                        <svg aria-hidden="true" class="size-3 ml-2 transition-transform duration-300">
+                            <use href="/svg/icons/arrow.svg#down"></use>
+                        </svg>
+                    </label>
+                    
+
+<div data-controller="input-validity" data-input-validity-show-error-class="inline-flex" data-input-validity-hide-error-class="hidden" data-input-validity-label-error-class="input-label-error" data-input-validity-container-error-class="textarea-error" data-input-validity-input-type-value="textArea" class="max-h-0 overflow-hidden first:*:peer-checked:max-h-96 peer-checked:overflow-visible peer-checked:max-h-96 transition-max-h duration-300 peer-checked:duration-300 ease-linear">
+
+    <textarea form="offer-detail-main-step-form" id="Answer_MotivationLetter_Funnel" name="MotivationLetter" class="input textarea w-full h-24 lg:h-[136px] max-h-0 transition-max-h duration-300 ease-linear" placeholder="Renseignez vos motivations pour ce poste. Un message personnalisé peut faire la différence auprès du recruteur !" maxlength="2900" aria-label="Message au recruteur" aria-describedby="Answer_MotivationLetter_Funnel_warningMessage Answer_MotivationLetter_Funnel_error" data-cy="" data-input-validity-target="input container" data-action="input-&gt;input-validity#checkValidity valid-form:offer-detail-main-step-form@window-&gt;input-validity#checkValidity"></textarea>
+
+        <p id="Answer_MotivationLetter_Funnel_warningMessage" class="mt-1 text-xs text-grey-500">Maximum 2900 caractères : au-delà, votre message sera coupé. Faites court, clair, et impactant !</p>
+
+
+    <span id="Answer_MotivationLetter_Funnel_error" data-input-validity-target="error errorMessage" data-cy="Answer_MotivationLetter_Funnel_errorMessage" class="input-subtext-error hidden">
+        
+    </span>
+</div>
+
+                </div>
+        </div>
+        <div>
+                <div class="flex justify-center" data-toggle-target="toToggle">
+                    <span class="text-xs mt-4">
+                        
+
+
+<div data-cgu="wording">
+    En cliquant sur "Postuler", vous acceptez les
+    <a data-controller=" " data-atc-l-value="xuggcf://jjj=pt=uryybjbex-tebhc=pt=pbz/se/yrtny/pth-uryybjbex/f" data-atc-t-value="x_oynaxf" class="atc-underline" data-cy="hwCGU" href="https://www.hellowork-group.com/fr/legal/cgu-hellowork/" target="_blank">CGU</a>
+    et déclarez avoir pris connaissance de la
+    <a data-controller=" " data-atc-l-value="xuggcf://jjj=pt=uryybjbex-tebhc=pt=pbz/se/yrtny/cqp-uryybjbex/f" data-atc-t-value="x_oynaxf" class="atc-underline" data-cy="hwPDC" href="https://www.hellowork-group.com/fr/legal/pdc-hellowork/" target="_blank">politique de protection des données du site hellowork.com.
+    </a>    
+</div>
+
+                    </span>
+                </div>
+        </div>
+    </form>
+
+    <div data-controller="scroll-to" data-scroll-to-element-value="#postuler" class="flex flex-col gap-4 sm:gap-8 mt-4 sm:mt-10 sm:flex-row flex-wrap">
+        <button type="submit" form="offer-detail-main-step-form" data-action="click-&gt;analytics#push scroll-to#scrollToElementOnMobile" data-form-validator-target="button" class="w-full sm:w-auto sm:min-w-[320px] btn-primary-l" data-cy="submitButton" data-analytics-values-param="{&quot;event&quot;:&quot;generic&quot;,&quot;event_name&quot;:&quot;cta_click&quot;,&quot;event_info&quot;:&quot;[OTP] CTA click Continuer&quot;,&quot;cta&quot;:&quot;Continuer-FormRO-CodeUnique&quot;,&quot;wording&quot;:&quot;Postuler&quot;,&quot;app_version_array&quot;:{},&quot;flow_name&quot;:&quot;offer_response&quot;}">
+            <span data-form-validator-target="text">
+                Postuler
+            </span>
+            <div data-form-validator-target="logo" class="hidden">
+                <svg aria-hidden="true" id="loader" xmlns="http://www.w3.org/2000/svg" x="0px" y="0px" viewBox="0 0 60 60" xml:space="preserve" class="size-5 flex-shrink-0">
+    <circle id="circle1" fill="currentColor" stroke="none" cx="6" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 15 ; 0 -15; 0 15" repeatCount="indefinite" begin="0.1"></animateTransform>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="30" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 10 ; 0 -10; 0 10" repeatCount="indefinite" begin="0.2"></animateTransform>
+    </circle>
+    <circle fill="currentColor" stroke="none" cx="54" cy="30" r="6">
+        <animateTransform attributeName="transform" dur="1s" type="translate" values="0 5 ; 0 -5; 0 5" repeatCount="indefinite" begin="0.3"></animateTransform>
+    </circle>
+</svg>
+            </div>
+        </button>
+    </div>
+</div>
+    </div>
+</turbo-frame>
+			</div>
+		</div>
+	</div>

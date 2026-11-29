@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
 from apply.prepare import APPLICATIONS_DIR, MIN_SCORE, pending, run_batch
+from apply.submit.run import real_mode, submit_application, submit_mode
 from bot.core import Bot
 from bot.telegram import TelegramClient, TelegramError
 from storage.db import connect
@@ -73,8 +74,9 @@ def main() -> None:
         raise SystemExit("TELEGRAM_CHAT_ID manquant ou invalide dans .env (voir python -m bot.setup)")
     client = TelegramClient(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
     bot = Bot(client, int(chat_id), connect, APPLICATIONS_DIR, APPLICATIONS_DIR / ".bot_state.json",
-              daily_batch, lambda: datetime.now(PARIS))
-    logger.info("Bot démarré (lot à %dh, %d dossiers max, récap à %dh)", 10, BATCH_LIMIT, 19)
+              daily_batch, lambda: datetime.now(PARIS), submit=submit_application, submit_mode=submit_mode)
+    logger.info("Bot démarré (lot à %dh, %d dossiers max, récap à %dh ; soumetteurs en réel : %s)", 10,
+                BATCH_LIMIT, 19, ", ".join(sorted(real_mode())) or "aucun")
     bot.notify_pending()
 
     while True:
