@@ -28,6 +28,9 @@ PROFILE_DIR = Path(__file__).resolve().parent.parent / "scoring" / "profile"
 FACT_FILES = ("skills.md", "achievements.md", "constraints.md")
 NOTIONS_CHUNKS = ("skills::skills_notions_seulement", "skills::skills_notions_ia_data_avancees",
                   "skills::skills_gaps_specifiques_cern")
+# Private context, never a dossier fact: the candidate's spouse and the
+# personal side of the move (decision of 2026-11-29, too personal).
+PRIVATE_CHUNKS = ("constraints::partner_relocation",)
 NEGATION_RE = re.compile(r"\bpas de\b|\bpas d'|\bni\b|non renseign|\bne pas\b|\bjamais\b|\bsans\b", re.I)
 
 
@@ -47,9 +50,14 @@ class Profile:
         raise KeyError(f"Chunk de profil inconnu : {chunk_id!r}")
 
     @property
+    def dossier_facts(self) -> list[Chunk]:
+        """Facts a dossier may cite: neither notions and gaps nor private context."""
+        return [c for c in self.facts if c.id not in NOTIONS_CHUNKS and c.id not in PRIVATE_CHUNKS]
+
+    @property
     def usable_text(self) -> str:
-        """Every fact a dossier may cite, notions and gaps excluded."""
-        return "\n".join(_with_tags(c) for c in self.facts if c.id not in NOTIONS_CHUNKS)
+        """Every fact a dossier may cite, notions, gaps and private context excluded."""
+        return "\n".join(_with_tags(c) for c in self.dossier_facts)
 
     @property
     def notions_text(self) -> str:
@@ -62,9 +70,7 @@ class Profile:
         LangChain ni LangGraph », « pas de Kubernetes », « Scrum non
         renseignée ») : a name read there must not count as a skill."""
         kept: list[str] = []
-        for c in self.facts:
-            if c.id in NOTIONS_CHUNKS:
-                continue
+        for c in self.dossier_facts:
             # Line breaks in the markdown fall mid-sentence: join first.
             sentences = re.split(r"(?<=[.!?])\s+", re.sub(r"\s*\n\s*", " ", c.text))
             kept.extend(s for s in sentences if not NEGATION_RE.search(s))

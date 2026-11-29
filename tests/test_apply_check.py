@@ -106,6 +106,15 @@ def test_mobility_is_forbidden_in_france_even_negated() -> None:
     assert _kinds("Un environnement international.", zone="suisse_romande") == []
 
 
+def test_private_life_is_refused_in_every_zone() -> None:
+    text = "Mon épouse et moi avons un projet en Suisse."
+    for zone in ("suisse_romande", "rhone_alpes"):
+        kinds = _kinds(text, zone=zone)
+        assert ("vie_privee", "epouse") in kinds, (zone, kinds)
+    housing = "Actuellement basé à Lyon, je dispose d'un logement à Genève."
+    assert _kinds(housing, zone="suisse_romande") == []
+
+
 def test_company_fact_must_be_quoted_from_the_offer() -> None:
     offer = "Notre équipe de 40 personnes déploie des agents IA pour la Banque cantonale."
     assert quote_in_offer("déploie des agents IA pour la Banque  cantonale", offer)

@@ -85,6 +85,11 @@ MOBILITY_RE = re.compile(
     r"|\bsuisse\b|\bswitzerland\b|\bgeneve\b|\bgeneva\b|\blausanne\b|\bemirats\b|\bdubai\b|\betranger\b|\babroad\b|\bvisa\b")
 MASTERY_RE = re.compile(r"\b(maitris\w*|expert\w*|avance\w*|advanced|proficien\w*|mastery|senior|confirme\w*)\b")
 FRANCE_ZONES = ("rhone_alpes", "autre_france")
+# Private life, refused in every zone (decision of 2026-11-29): the spouse,
+# the family and the personal reasons for moving never enter a dossier. In
+# Switzerland the move is stated as a practical fact (housing available).
+PRIVATE_RE = re.compile(r"\bconjoint|\bepouse\b|\bma femme\b|\bmon mari\b|\bwife\b|\bhusband\b|\bspouse\b"
+                        r"|\bmy partner\b|\bma famille\b|\bmy family\b|\bcouple\b")
 
 
 @dataclass(frozen=True)
@@ -192,6 +197,8 @@ def check_text(text: str, where: str, ctx: CheckContext) -> list[Issue]:
         if _term_re(cert).search(folded) and not _term_re(cert).search(affirmed_f):
             issues.append(Issue("certification", cert, where))
 
+    for m in PRIVATE_RE.finditer(folded):
+        issues.append(Issue("vie_privee", m.group(0).strip(), where))
     if ctx.zone in FRANCE_ZONES:
         for m in MOBILITY_RE.finditer(folded):
             issues.append(Issue("mobilite", m.group(0).strip(), where))
