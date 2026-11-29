@@ -3684,10 +3684,12 @@ son compte existant (aucun compte créé par l'agent).
 - Trouvé : une lettre locale de la phase 1 (hors base) parlait du conjoint,
   antérieure au garde-fou actuel.
 - `tests/test_apply_submit.py` (fixtures HelloWork), tests de l'intitulé.
+- **Premier envoi réel** (HelloWork passé en réel par l'utilisateur) : ✅
+  sur Telegram, CV ciblé téléversé et sélectionné, lettre dans le message,
+  confirmation lue (« candidature est envoyée »), statut `envoyee` avec
+  preuve et captures, fichiers identiques aux validés.
 
 **Pas fait :**
-- Mode réel HelloWork non essayé : téléversement du CV et lecture de la
-  confirmation seront vérifiés au premier envoi réel.
 - Réponse à une question hors profil (règle 8) : posée sur Telegram, pas
   encore réutilisée.
 - Validation sur le dashboard : pas d'essai automatique (`/soumettre`).
