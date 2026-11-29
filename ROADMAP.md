@@ -3558,3 +3558,43 @@ l'emploi actuel », « sans en être une implémentation certifiée »).
 - Phases suivantes : bot Telegram et table `applications` (migration à
   valider avant Neon), soumetteurs HelloWork et jobup en `dry_run`, suivi
   Outlook par Graph.
+
+## Session 28 — candidature semi-automatique, phase 2 : table et dashboard (2026-11-29)
+
+Choix de l'utilisateur en début de phase : table et dashboard maintenant,
+bot Telegram en phase 3 ; Neon garde le HTML du CV et de la lettre (les PDF
+restent sur le PC, liés par une empreinte) ; accord permanent pour
+qu'`apply.prepare` écrive dans `applications` (et seulement là) ; lot à la
+demande (`--pending`), planification avec le bot.
+
+**Fait (détail en DOCUMENTATION §5.1, §5.6, §5.7) :**
+- Table `applications`, une ligne par offre, transitions dans
+  `storage/applications.py`, chacune ajoutée à `trace`. Contraintes SQL :
+  pas de `validee` sans geste humain, pas d'`envoyee` sans preuve.
+- La validation est liée à l'empreinte des PDF affichés : un dossier
+  régénéré n'est plus validé (409 sur un clic sur l'ancien).
+- Doublons : clé entreprise|intitulé normalisés, toutes sources ; une
+  entreprise inconnue ou anonyme ne prouve rien.
+- `apply.prepare` écrit la ligne (`en_attente` ou `erreur`), options
+  `--pending`, `--force`, `--local`.
+- API : 5 routes propriétaire (`/applications…`), `no-store`, documents
+  servis avec une CSP sans script. L'API n'importe toujours ni torch ni
+  Playwright (ADR-008).
+- Dashboard : vue Candidatures, cachée aux visiteurs. Aperçu A4 du CV et de
+  la lettre, « Postuler » en deux clics, « Ignorer ». Vérifiée dans le
+  navigateur sur une base jetable remplie de fausses offres (bureau,
+  mobile, vue visiteur), jamais sur Neon.
+- Neon migré le 2026-11-29 avec l'accord de l'utilisateur : colonne
+  `jobs.interest_prob` (session préférence, pas encore sur Neon) et table
+  `applications` (27 colonnes, 6 contraintes, index `dedup_key`). Script
+  purement additif ; 1 199 offres intactes.
+- Tests : `test_applications.py`, `test_apply_prepare.py`, cas
+  candidatures dans `test_api.py`.
+
+**Pas fait :**
+- Aucun dossier encore préparé sur les vraies offres (`--pending` à lancer).
+- Le rechargement de la page après un 409 n'est testé qu'au niveau de l'API.
+- La branche `feat/candidature-semi-auto` n'est pas fusionnée : Neon est
+  migré, la fusion peut donc se faire sans casser l'API déployée.
+- Phase 3 (bot Telegram, ✅/❌, planification), phase 4 (soumetteurs en
+  `dry_run`), phase 5 (suivi Outlook par Graph).

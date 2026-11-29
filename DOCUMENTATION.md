@@ -196,7 +196,8 @@ Pour une offre donnée, du scraping à l'analyse finale :
 ### 5.1 `storage/db.py` — schéma Postgres
 
 Base Postgres hébergée chez Neon (tier gratuit, région Francfort) depuis la
-session 20, chaîne de connexion dans `DATABASE_URL`. Deux tables :
+session 20, chaîne de connexion dans `DATABASE_URL`. Trois tables (la
+troisième, `applications`, est décrite plus bas) :
 
 ```sql
 CREATE TABLE jobs (
@@ -235,6 +236,40 @@ archivée, pas supprimée. Elle sort de `GET /offers` et de la file du batch
 mais garde sa ligne, son score, son verdict et son analyse ; revue par une
 collecte, elle redevient active (`upsert_job`, `refresh_job`, `mark_seen`
 remettent `archived_at` à `NULL`).
+**`applications`** (session 28, ADR-015) : la candidature à une offre, une
+ligne par offre, privée comme `analyses`. `apply/prepare.py` l'écrit depuis
+le PC du candidat (dossier prêt ou échec), l'API la fait passer à `validee`
+ou `ignoree`. Elle garde le HTML du CV et de la lettre pour le dashboard ;
+les PDF restent sur le PC (`applications/<job_id>/`), liés par `files_hash`
+(sha256 des deux PDF). Colonnes principales :
+
+| Colonne | Rôle |
+|---|---|
+| `status` | Statut de candidature : `brouillon`, `en_attente`, `validee`, `envoyee`, `a_completer`, `erreur`, `ignoree` |
+| `dedup_key` | Entreprise et intitulé normalisés : jamais deux candidatures au même poste, toutes sources confondues. Une entreprise inconnue ou anonyme ne prouve pas un doublon. |
+| `channel`, `destination`, `ats`, `lang` | Où la candidature irait (`offer_page.py`) et sa langue |
+| `files_hash`, `approved_hash` | Empreinte du dossier courant, et celle que le geste humain a validée |
+| `approved_at`, `approved_via` | Le geste humain (`dashboard`, `telegram`, `opt_out`), les deux ensemble ou aucun |
+| `submitted_at`, `proof` | L'envoi et sa preuve (phase 4) |
+| `response`, `response_at`, `followup_at` | Réponse du recruteur et relance (phase 5) |
+| `trace` | Chaque transition ajoutée en fin de liste, pour relire ce qui a été fait au nom du candidat |
+
+Les contraintes SQL tiennent les invariants : pas de `validee` sans
+`approved_at`, pas d'`envoyee` sans preuve ni date d'envoi. Toutes les
+transitions passent par `storage/applications.py` :
+
+```
+(aucune) ──prepare──▶ en_attente ──approve──▶ validee ──(phase 4)──▶ envoyee
+              └─échec─▶ erreur
+en_attente / validee / a_completer / erreur ──ignore──▶ ignoree
+```
+
+- `approve` n'accepte que le `files_hash` du dossier affiché : un dossier
+  régénéré entre-temps n'est pas validé par un clic sur l'ancien (409).
+- Toute régénération retire la validation (retour à `en_attente`, tracé
+  `validation_annulee`).
+- Une candidature `envoyee` n'est jamais réécrite.
+
 L'orchestrateur écrit le statut final et l'analyse **dans la même
 transaction** (`save_analysis`) : une offre au statut `analyse` a toujours
 son analyse en base.
@@ -653,10 +688,11 @@ de saturer le rate limit Mistral en traitement par lot.
 
 ### 5.6 `api/` — l'API HTTP et le dashboard
 
-**`api/main.py`** expose 6 endpoints, en pure exposition de ce que
+**`api/main.py`** expose 11 endpoints, en pure exposition de ce que
 l'orchestrateur produit déjà (aucune nouvelle logique métier) — à
-l'exception de `POST /offers/{id}/verdict`, qui écrit un jugement humain,
-jamais un résultat de pipeline :
+l'exception de `POST /offers/{id}/verdict` et des deux gestes sur une
+candidature, qui écrivent un jugement humain, jamais un résultat de
+pipeline :
 
 | Endpoint | Rôle |
 |---|---|
@@ -666,6 +702,11 @@ jamais un résultat de pipeline :
 | `GET /owner` | `{"owner": true/false}` : le jeton envoyé est-il celui du propriétaire ? Utilisé par le dashboard avant de garder un jeton collé. |
 | `POST /offers/{id}/verdict` | Propriétaire seulement (401 sinon). Enregistre (ou efface, `verdict: null`) le tri manuel. Simple écriture en base, disponible dans les deux `API_MODE`. |
 | `POST /analyze` | Propriétaire seulement. Relance le pipeline complet sur une offre déjà en base. Synchrone (~30-90s), désactivé (503) en mode `readonly`. |
+| `GET /applications` | Propriétaire seulement. Les candidatures avec leur offre (statut, canal, empreinte, dates). |
+| `GET /applications/{id}` | Propriétaire seulement. Une candidature : notification, lettre en texte, trace. |
+| `GET /applications/{id}/cv.html`, `…/lettre.html` | Propriétaire seulement. Le document tel que généré, servi avec une CSP sans script (`default-src 'none'`). |
+| `POST /applications/{id}/approve` | Propriétaire seulement. « Postuler » : `en_attente` → `validee`, avec le `files_hash` du dossier affiché (409 s'il a changé ou si le statut ne s'y prête pas). N'envoie rien. |
+| `POST /applications/{id}/ignore` | Propriétaire seulement. « Ignorer », retire aussi une validation pas encore suivie d'un envoi. |
 
 Depuis la session 22 : les réponses de plus de 1 Ko sont compressées
 (`GZipMiddleware` : `GET /offers` passe de ~510 Ko à ~60 Ko sur le réseau) ;
@@ -702,7 +743,7 @@ rien à mettre à jour, et le déploiement reste « copier le dossier ».
 l'ancienne version des modules.
 
 Routage par hash (`#/`, `#/offres`, `#/trier`, `#/selection`,
-`#/coulisses`), avec le détail d'une offre ouvert dans un tiroir adressable
+`#/candidatures`, `#/coulisses`), avec le détail d'une offre ouvert dans un tiroir adressable
 (`#/offres?offre=4478`) — le bouton retour le ferme, et un lien vers une
 offre précise peut être partagé.
 
@@ -741,6 +782,13 @@ Les pages :
   rapport au dernier passage du scraper, pas à « maintenant ») : elles
   seront archivées à 30 jours par `storage/cleanup.py` (elles quittent le
   dashboard mais restent en base avec leur verdict).
+- **Candidatures** (session 28, propriétaire seulement : l'onglet n'apparaît
+  qu'avec le jeton, la page répond sinon par une invite à déverrouiller) —
+  les dossiers préparés, « À décider » en tête. Pour chacun : la
+  notification (fait sur l'entreprise, écarts, canal), le CV et la lettre
+  au format A4 dans un cadre `srcdoc` sans script, l'historique. «
+  Postuler » demande deux clics (le premier arme le bouton) et renvoie le
+  `files_hash` affiché ; rien n'est envoyé d'ici.
 - **Coulisses** — le pipeline expliqué avec ses vrais chiffres, le rythme
   de collecte jour par jour (les pannes s'y voient comme des trous),
   l'état de `GET /health`, et les trois règles non négociables.
@@ -752,15 +800,28 @@ le jeton collé est vérifié par `GET /owner` avant d'être gardé, puis déblo
 le tri et le détail de l'analyse (points forts, écarts, incertains). Sans
 lui, seuls les compteurs sont visibles et le tiroir le dit.
 
-### 5.7 `apply/` — le dossier de candidature (phase 1, local)
+### 5.7 `apply/` — le dossier de candidature (phases 1 et 2)
 
-Phase 1 de la candidature semi-automatique (`docs/prompts/candidature-semi-auto.md`,
-ADR-015, ADR-016) : préparer le **dossier** d'une offre, rien de plus. Rien
-n'est envoyé, la base est lue en transaction `READ ONLY`, le résultat reste
-dans `applications/<job_id>/` (hors git).
+Candidature semi-automatique (`docs/prompts/candidature-semi-auto.md`,
+ADR-015, ADR-016) : préparer le **dossier** d'une offre et le soumettre à la
+décision du candidat. Rien n'est envoyé. Les fichiers restent dans
+`applications/<job_id>/` (hors git) ; depuis la phase 2, une ligne
+`applications` (§5.1) au statut `en_attente` porte le HTML du CV et de la
+lettre et leur empreinte, pour la vue Candidatures du dashboard. C'est la
+seule écriture en base : l'offre et l'analyse sont lues en `READ ONLY`.
+
+| Option | Effet |
+|---|---|
+| `--job-id N` | Un dossier. Refusé si un autre dossier vivant existe pour le même poste (`dedup_key`). |
+| `--pending [--limit K]` | Toutes les offres éligibles sans candidature, meilleur score d'abord. Un échec n'arrête pas le lot. |
+| `--force` | Refaire un dossier `en_attente`, `validee` ou `ignoree` (la validation est retirée). Une candidature `envoyee` n'est jamais refaite. |
+| `--local` | Fichiers seulement, aucune ligne en base (essais). |
+
+Un échec de génération écrit une ligne `erreur` avec les problèmes du
+contrôle dans la trace ; elle se reprépare sans `--force`.
 
 ```
-python -m apply.prepare --job-id N
+python -m apply.prepare --job-id N | --pending
   portes : offre active, zone rhone_alpes ou suisse_romande, score >= 80,
            pas jugée « pas intéressante », pas d'injection (safety.py),
            langue fr ou en, offre encore en ligne (offer_page.py)
@@ -943,7 +1004,9 @@ au pire que l'offre en cours.
 | `tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
 | `tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
 | `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
-| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, aucun propriétaire sans `OWNER_TOKEN` |
+| `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
+| `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
+| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer), aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
 (`tests/db_fixture.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un
@@ -1115,10 +1178,12 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare; do .venv/Scripts/python.exe tests/test_$t.py; done
 
 # Préparer le dossier de candidature d'une offre (local : CV, lettre, notif.md)
 .venv/Scripts/python.exe -m apply.prepare --job-id 8081
+# Préparer tous les dossiers éligibles (écrit des lignes applications en_attente)
+.venv/Scripts/python.exe -m apply.prepare --pending --limit 5
 
 # Docker (mode full, local)
 docker compose up -d
