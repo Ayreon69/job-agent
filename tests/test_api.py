@@ -157,6 +157,31 @@ def main() -> None:
             ignored = client.post(f"/applications/{job_id}/ignore", headers=OWNER)
             failures += check("Ignorer retire la validation",
                               (ignored.json()["status"], ignored.json()["approved_at"]), ("ignoree", None))
+            # « Marquer comme envoyée »: the owner applied themself.
+            with connect(dsn) as conn:
+                save_prepared(conn, job_id, key="acme|data scientist", channel="jobup", destination=None, ats=None,
+                              lang="fr", files_hash="h2", cv_html="<p>CV</p>", letter_html="<p>Lettre</p>",
+                              letter_text="Lettre", notif_markdown="# Notif", dossier={}, model="sonnet")
+            proof = {"proof_note": "Mail de confirmation du recruteur"}
+            failures += check("envoi manuel : 401 sans jeton, 409 avant validation",
+                              (client.post(f"/applications/{job_id}/sent", json=proof).status_code,
+                               client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER).status_code),
+                              (401, 409))
+            client.post(f"/applications/{job_id}/approve", json={"files_hash": "h2"}, headers=OWNER)
+            failures += check("envoi manuel : preuve trop courte ou date future → 422",
+                              (client.post(f"/applications/{job_id}/sent", json={"proof_note": "ok"}, headers=OWNER).status_code,
+                               client.post(f"/applications/{job_id}/sent", json={**proof, "submitted_on": "2999-01-01"},
+                                           headers=OWNER).status_code), (422, 422))
+            sent = client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER)
+            failures += check("Marquer comme envoyée : envoyee, date d'envoi",
+                              (sent.status_code, sent.json()["status"], sent.json()["submitted_at"] is not None),
+                              (200, "envoyee", True))
+            failures += check("détail : preuve déclarée",
+                              client.get(f"/applications/{job_id}", headers=OWNER).json()["proof"]["declaration"],
+                              "Mail de confirmation du recruteur")
+            failures += check("envoyée : ni second envoi ni Ignorer (409)",
+                              (client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER).status_code,
+                               client.post(f"/applications/{job_id}/ignore", headers=OWNER).status_code), (409, 409))
             failures += check("candidature absente de la liste publique des offres",
                               "status_candidature" in client.get("/offers").json()[0], False)
 
@@ -171,7 +196,7 @@ def main() -> None:
 
     failures += check("pool fermé à l'arrêt de l'application", db._pool, None)
 
-    total = 36
+    total = 41
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)

@@ -7,7 +7,7 @@
 import { esc, icon, fmtDate, parseUtc, relTime } from "../format.js";
 import { store } from "../store.js";
 import { scorePill, zoneChip, toast } from "../ui.js";
-import { fetchApplications, fetchApplication, fetchApplicationDoc, postApprove, postIgnore } from "../api.js";
+import { fetchApplications, fetchApplication, fetchApplicationDoc, postApprove, postIgnore, postSent } from "../api.js";
 
 let root;
 let ctx;
@@ -18,6 +18,7 @@ let docTab = "cv";
 let armed = false; // « Postuler » clicked once, waiting for the confirmation
 let armTimer = null;
 let loading = false;
+let sendForm = false; // « Marquer comme envoyée » form open
 
 // Display order: what waits for a decision first, then the rest of the life
 // of a candidature, the closed ones last.
@@ -37,6 +38,7 @@ export function mount(el, context) {
   root = el;
   ctx = context;
   root.addEventListener("click", onClick);
+  root.addEventListener("submit", onSubmit);
   window.addEventListener("resize", fitFrame);
 }
 
@@ -71,6 +73,7 @@ async function load(wanted = selected) {
 async function select(id) {
   selected = id;
   detail = null;
+  sendForm = false;
   disarm();
   renderShell();
   if (id === null) return;
@@ -172,6 +175,7 @@ function detailHtml() {
         ${approved ? ` · validé ${relTime(approved)} via ${esc(a.approved_via)}` : ""}</p>
     </header>
     ${actionsHtml(a)}
+    ${a.status === "envoyee" ? sentHtml(a) : ""}
     ${a.notes ? `<p class="alert-strip">${icon("i-alert")}<span>${esc(a.notes)}</span></p>` : ""}
     ${!detail ? `<p class="apps__loading">Chargement du dossier…</p>` : detail.notif_markdown ? `<section class="apps__notif">${notifHtml(detail.notif_markdown)}</section>` : ""}
     ${a.files_hash ? `
@@ -190,14 +194,48 @@ function detailHtml() {
 function actionsHtml(a) {
   const canApprove = a.status === "en_attente" && a.files_hash;
   const canIgnore = ["brouillon", "en_attente", "validee", "a_completer", "erreur"].includes(a.status);
+  const canSend = ["validee", "a_completer"].includes(a.status);
   if (!canApprove && !canIgnore) return "";
+  if (canSend && sendForm) return sendFormHtml(a);
   return `
     <div class="apps__actions">
       ${canApprove ? `<button type="button" class="btn btn--primary ${armed ? "is-armed" : ""}" data-approve ${detail ? "" : "disabled"}>
         ${icon("i-heart")}${armed ? "Confirmer : valider ce CV et cette lettre" : "Postuler"}</button>` : ""}
+      ${canSend ? `<a class="btn btn--ghost" href="${esc(a.destination || a.url)}" target="_blank" rel="noopener">${icon("i-external")}Candidater sur le site</a>
+        <button type="button" class="btn btn--primary" data-send-open>${icon("i-arrow")}Marquer comme envoyée</button>` : ""}
       ${canIgnore ? `<button type="button" class="btn btn--ghost" data-ignore>${icon("i-x")}Ignorer</button>` : ""}
-      ${a.status === "validee" ? `<span class="apps__hint">Validée : l'envoi n'est pas encore automatisé, rien n'est parti.</span>` : ""}
+      ${canSend ? `<p class="apps__hint">Rien n'est parti : l'envoi n'est pas encore automatisé. Envoie les PDF de <code>applications/${a.job_id}/</code> toi-même, puis marque la candidature envoyée.</p>` : ""}
     </div>`;
+}
+
+// The candidate applied themself: what proves it (ADR-015, « envoyee exige
+// une preuve ») and the day, today by default.
+function sendFormHtml(a) {
+  const today = localDay(new Date());
+  const from = a.prepared_at ? localDay(parseUtc(a.prepared_at)) : "";
+  return `
+    <form class="apps__send" data-send-form>
+      <label for="send-proof">Ce qui prouve l'envoi</label>
+      <textarea id="send-proof" name="proof" rows="3" minlength="5" maxlength="1000" required
+        placeholder="Mail de confirmation reçu le 29/11 de noreply@…, référence 12345"></textarea>
+      <div class="apps__send-row">
+        <label>Envoyée le <input type="date" name="day" value="${today}" max="${today}" ${from ? `min="${from}"` : ""} required></label>
+        <button type="submit" class="btn btn--primary">${icon("i-arrow")}Enregistrer l'envoi</button>
+        <button type="button" class="btn btn--ghost" data-send-cancel>Annuler</button>
+      </div>
+    </form>`;
+}
+
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+function sentHtml(a) {
+  const sent = parseUtc(a.submitted_at);
+  const proof = detail?.proof;
+  return `
+    <section class="apps__sent">
+      <p>${icon("i-arrow")}<b>Envoyée${sent ? ` le ${fmtDate(sent, { day: "numeric", month: "long", year: "numeric" })}` : ""}</b>${proof?.mode === "manuel" ? " par toi" : ""}.</p>
+      ${proof?.declaration ? `<p class="apps__proof">Preuve : ${esc(proof.declaration)}</p>` : ""}
+    </section>`;
 }
 
 // The notification is Markdown written by apply/prepare.py (headings, lists,
@@ -219,7 +257,7 @@ function notifHtml(md) {
   return out.join("");
 }
 
-const EVENTS = { dossier_prepare: "dossier préparé", dossier_echec: "échec de préparation", validation: "validé", ignoree: "ignoré" };
+const EVENTS = { dossier_prepare: "dossier préparé", dossier_echec: "échec de préparation", validation: "validé", ignoree: "ignoré", envoi_manuel: "envoyé (déclaré)" };
 
 function traceHtml(trace) {
   return `
@@ -296,6 +334,15 @@ async function onClick(e) {
   const offer = e.target.closest("[data-open-offer]");
   if (offer) return ctx.openOffer(Number(offer.dataset.openOffer));
   if (e.target.closest("[data-approve]")) return approveClick();
+  if (e.target.closest("[data-send-open]")) {
+    sendForm = true;
+    rerenderActions();
+    return root.querySelector("#send-proof")?.focus();
+  }
+  if (e.target.closest("[data-send-cancel]")) {
+    sendForm = false;
+    return rerenderActions();
+  }
   if (e.target.closest("[data-ignore]")) return ignoreClick();
 }
 
@@ -321,6 +368,27 @@ async function approveClick() {
   await load(id);
 }
 
+async function onSubmit(e) {
+  const form = e.target.closest("[data-send-form]");
+  if (!form) return;
+  e.preventDefault();
+  const a = items.find((x) => x.job_id === selected);
+  if (!a) return;
+  const proof = form.proof.value.trim();
+  const day = form.day.value;
+  form.querySelector("[type=submit]").disabled = true;
+  try {
+    await postSent(a.job_id, proof, day === localDay(new Date()) ? null : day);
+    sendForm = false;
+    toast(`Candidature marquée envoyée : ${esc(a.title)}.`);
+  } catch (err) {
+    form.querySelector("[type=submit]").disabled = false;
+    if (err.status === 422) return toast("Preuve trop courte, ou date hors de la période du dossier.", { timeout: 6000 });
+    toast(err.status === 409 ? "Cette candidature ne peut plus être marquée envoyée : rechargée." : `Enregistrement impossible (${esc(err.message)}).`, { timeout: 6000 });
+  }
+  await load(a.job_id);
+}
+
 async function ignoreClick() {
   const a = items.find((x) => x.job_id === selected);
   if (!a) return;
@@ -336,7 +404,7 @@ async function ignoreClick() {
 
 function rerenderActions() {
   const a = items.find((x) => x.job_id === selected);
-  const box = root.querySelector(".apps__actions");
+  const box = root.querySelector(".apps__actions, .apps__send");
   if (!a || !box) return;
   box.outerHTML = actionsHtml(a);
 }

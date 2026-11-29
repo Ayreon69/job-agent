@@ -46,6 +46,9 @@ export const fetchApplications = () => request("GET", "/applications");
 export const fetchApplication = (id) => request("GET", `/applications/${id}`);
 export const postApprove = (id, filesHash) => request("POST", `/applications/${id}/approve`, { files_hash: filesHash });
 export const postIgnore = (id) => request("POST", `/applications/${id}/ignore`);
+// The owner applied themself: what proves it, and the day if not today.
+export const postSent = (id, proofNote, submittedOn) =>
+  request("POST", `/applications/${id}/sent`, { proof_note: proofNote, submitted_on: submittedOn || null });
 // The CV / letter as HTML, fetched with the token (an <iframe src> could not
 // send it) and shown through srcdoc.
 export async function fetchApplicationDoc(id, doc) {

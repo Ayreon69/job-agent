@@ -55,6 +55,7 @@ from api.schemas import (
     OfferDetailResponse,
     OfferSummary,
     OwnerResponse,
+    SentRequest,
     VerdictRequest,
     VerdictResponse,
 )
@@ -374,7 +375,7 @@ def _application_fields(row: dict) -> dict:
 def _application_row(conn, job_id: int) -> dict:
     rows = _fetch_dicts(
         conn,
-        f"SELECT {apps.LIST_COLUMNS}, a.notif_markdown, a.letter_text, a.trace "
+        f"SELECT {apps.LIST_COLUMNS}, a.notif_markdown, a.letter_text, a.trace, a.proof "
         "FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.job_id = %s",
         (job_id,),
     )
@@ -402,7 +403,7 @@ def get_application(job_id: int, response: Response) -> ApplicationDetail:
         row = _application_row(conn, job_id)
     _no_store(response)
     return ApplicationDetail(**_application_fields(row), notif_markdown=row["notif_markdown"],
-                             letter_text=row["letter_text"], trace=row["trace"])
+                             letter_text=row["letter_text"], trace=row["trace"], proof=row["proof"])
 
 
 # The CV and letter as rendered on the candidate's PC (apply/render.py). The
@@ -455,6 +456,26 @@ def ignore_application(job_id: int) -> ApplicationSummary:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         row = _application_row(conn, job_id)
     logger.info("Candidature %d ignorée depuis le dashboard", job_id)
+    return ApplicationSummary(**_application_fields(row))
+
+
+@app.post("/applications/{job_id}/sent", response_model=ApplicationSummary, dependencies=[Depends(require_owner)])
+def mark_application_sent(job_id: int, request: SentRequest) -> ApplicationSummary:
+    """« Marquer comme envoyée »: the owner applied themself, after
+    validating (or when a submitter left it a_completer), and records what
+    proves it. 404 without a candidature, 409 from any other status, 422 for
+    a date in the future or before the dossier."""
+    with connect() as conn:
+        _application_row(conn, job_id)
+        try:
+            apps.mark_sent(conn, job_id, via="dashboard", proof_note=request.proof_note,
+                           submitted_on=request.submitted_on)
+        except apps.ApplicationConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        row = _application_row(conn, job_id)
+    logger.info("Candidature %d marquée envoyée depuis le dashboard", job_id)
     return ApplicationSummary(**_application_fields(row))
 
 

@@ -22,8 +22,9 @@ without approved_at, no envoyee without a proof.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.rows import dict_row
@@ -182,6 +183,49 @@ def ignore(conn: psycopg.Connection, job_id: int, *, via: str) -> dict:
             "UPDATE applications SET status = 'ignoree', approved_at = NULL, approved_via = NULL, "
             "approved_hash = NULL, trace = trace || %s, updated_at = now() WHERE job_id = %s RETURNING *",
             (_event("ignoree", via=via, statut_precedent=current["status"]), job_id),
+        ).fetchone()
+
+
+SENDABLE = ("validee", "a_completer")
+# The candidate's calendar (Lyon, Geneva): "today" is their day, not UTC's.
+CANDIDATE_TZ = ZoneInfo("Europe/Paris")
+
+
+def mark_sent(conn: psycopg.Connection, job_id: int, *, via: str, proof_note: str,
+              submitted_on: date | None = None) -> dict:
+    """The candidate sent the dossier themself (validee, or a_completer once a
+    submitter stopped) and says what proves it: confirmation e-mail,
+    reference... That statement is the proof of a manual send; a submitter's
+    proof (phase 4) will carry its capture instead.
+
+    submitted_on: the day it was sent, if not today; never in the future nor
+    before the dossier was prepared."""
+    note = proof_note.strip()
+    if len(note) < 5:
+        raise ValueError("preuve vide : dire ce qui prouve l'envoi (mail de confirmation, référence…)")
+    current = get_application(conn, job_id)
+    if current is None:
+        raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
+    if current["status"] not in SENDABLE:
+        raise ApplicationConflict(f"candidature {job_id} au statut {current['status']} : "
+                                  "seule une candidature validée ou à compléter peut être marquée envoyée")
+    today = datetime.now(CANDIDATE_TZ).date()
+    if submitted_on is not None:
+        if submitted_on > today:
+            raise ValueError(f"date d'envoi {submitted_on} dans le futur")
+        prepared_on = current["prepared_at"].astimezone(CANDIDATE_TZ).date() if current["prepared_at"] else None
+        if prepared_on is not None and submitted_on < prepared_on:
+            raise ValueError(f"date d'envoi {submitted_on} antérieure au dossier ({prepared_on})")
+    # A past day is stored at noon UTC: the day is what matters, not the hour.
+    sent_at = (datetime.now(timezone.utc) if submitted_on in (None, today)
+               else datetime.combine(submitted_on, time(12), tzinfo=timezone.utc))
+    proof = {"mode": "manuel", "declaration": note, "files_hash": current["files_hash"]}
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "UPDATE applications SET status = 'envoyee', submitted_at = %s, proof = %s, "
+            "trace = trace || %s, updated_at = now() WHERE job_id = %s RETURNING *",
+            (sent_at, Jsonb(proof), _event("envoi_manuel", via=via, statut_precedent=current["status"],
+                                           envoye_le=sent_at.isoformat()), job_id),
         ).fetchone()
 
 

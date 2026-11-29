@@ -5,6 +5,8 @@ actual data these mirror.
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -140,7 +142,15 @@ class ApplicationDetail(ApplicationSummary):
     notif_markdown: str | None = Field(description="Summary for the decision: company fact, gaps, channel, checks")
     letter_text: str | None
     trace: list[dict] = Field(description="Every step recorded for this candidature, oldest first")
+    proof: dict | None = Field(description="Proof of sending: {mode: manuel, declaration, files_hash} for a manual send")
 
 
 class ApprovalRequest(BaseModel):
     files_hash: str = Field(description="files_hash of the dossier the owner was shown; 409 if it changed since")
+
+
+class SentRequest(BaseModel):
+    """The owner sent the dossier themself and says what proves it."""
+    proof_note: str = Field(min_length=5, max_length=1000,
+                            description="What proves the sending: confirmation e-mail, reference, page...")
+    submitted_on: date | None = Field(default=None, description="Day it was sent, if not today (Europe/Paris)")

@@ -5,6 +5,7 @@ the duplicate key and the SQL invariants (ADR-015)."""
 from __future__ import annotations
 
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -14,7 +15,7 @@ import psycopg
 from db_fixture import temp_database
 from storage.applications import (
     ApplicationConflict, approve, dedup_key, find_duplicate, get_application, ignore, jobs_without_application,
-    list_applications, save_failure, save_prepared,
+    list_applications, mark_sent, save_failure, save_prepared,
 )
 from storage.db import Job, connect, save_analysis, set_scoring_summary, upsert_job
 
@@ -114,6 +115,27 @@ def main() -> None:
             check("liste jointe à l'offre",
                   sorted((r["job_id"], r["status"], r["title"]) for r in list_applications(conn)),
                   sorted([(a, "ignoree", "Data Analyst (H/F)"), (b, "erreur", "Data Analyst (H/F)")]))
+
+        # Manual send (the candidate applied themself): validated first, and
+        # their statement of what proves it.
+        with connect(dsn) as conn:
+            _prepare(conn, c, title="Data Scientist", company="Gamma")
+            sent = lambda **kw: mark_sent(conn, c, via="dashboard", **{"proof_note": "mail de confirmation", **kw})
+            raises("envoi manuel refusé avant validation", sent)
+            approve(conn, c, via="dashboard", files_hash="h1")
+            raises("envoi manuel : preuve vide refusée", lambda: sent(proof_note="  "), ValueError)
+            raises("envoi manuel : date future refusée", lambda: sent(submitted_on=date.today() + timedelta(days=2)), ValueError)
+            raises("envoi manuel : date antérieure au dossier refusée",
+                   lambda: sent(submitted_on=date.today() - timedelta(days=30)), ValueError)
+            row = sent(proof_note="Mail de confirmation du recruteur, réf. 123")
+            check("envoi manuel → envoyee, preuve déclarée et liée aux fichiers",
+                  (row["status"], row["proof"], row["submitted_at"] is not None, row["approved_via"]),
+                  ("envoyee", {"mode": "manuel", "declaration": "Mail de confirmation du recruteur, réf. 123",
+                               "files_hash": "h1"}, True, "dashboard"))
+            check("envoi manuel tracé", (row["trace"][-1]["event"], row["trace"][-1]["statut_precedent"]),
+                  ("envoi_manuel", "validee"))
+            raises("pas de second envoi", sent)
+            raises("une candidature envoyée ne s'ignore plus", lambda: ignore(conn, c, via="dashboard"))
 
         with connect(dsn) as conn:
             conn.execute("UPDATE applications SET status = 'envoyee', submitted_at = now(), proof = '{}' WHERE job_id = %s",
