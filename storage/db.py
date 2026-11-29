@@ -37,6 +37,12 @@ JOB_STATUSES = ("nouveau", "analyse", "a_valider_geographie", "echec")
 # recalculé ni influencé par l'agent. NULL = pas encore trié.
 USER_VERDICTS = ("interessante", "peut_etre", "pas_interessante")
 
+# Candidature (ADR-015, GLOSSARY « Candidature ») : statut de candidature,
+# geste de validation et réponse du recruteur.
+APPLICATION_STATUSES = ("brouillon", "en_attente", "validee", "envoyee", "a_completer", "erreur", "ignoree")
+APPROVAL_CHANNELS = ("telegram", "dashboard", "opt_out")
+RECRUITER_RESPONSES = ("aucune", "automatique", "entretien", "test", "refus", "offre")
+
 
 def _sql_values(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{v}'" for v in values)
@@ -107,6 +113,48 @@ CREATE TABLE IF NOT EXISTS analyses (
 -- une table existante, la colonne s'ajoute donc à part.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS archived_at timestamptz;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interest_prob real;
+
+-- applications : la candidature à une offre (ADR-015), une ligne par offre,
+-- privée comme analyses. Écrite par apply/prepare.py sur le PC du candidat
+-- (dossier prêt) et par l'API (validation). Le HTML du CV et de la lettre
+-- est gardé pour les montrer au dashboard ; les PDF restent sur le PC
+-- (applications/<job_id>/), liés par files_hash. approved_hash est le
+-- files_hash validé : un dossier régénéré ensuite n'est plus validé.
+-- dedup_key (entreprise|intitulé normalisés) : jamais deux candidatures au
+-- même poste, toutes sources confondues.
+CREATE TABLE IF NOT EXISTS applications (
+    job_id integer PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+    status text NOT NULL CHECK (status IN ({_sql_values(APPLICATION_STATUSES)})),
+    dedup_key text NOT NULL,
+    channel text,
+    destination text,
+    ats text,
+    lang text,
+    files_hash text,
+    cv_html text,
+    letter_html text,
+    letter_text text,
+    notif_markdown text,
+    dossier jsonb,
+    prepared_at timestamptz,
+    approved_at timestamptz,
+    approved_via text CHECK (approved_via IN ({_sql_values(APPROVAL_CHANNELS)})),
+    approved_hash text,
+    submitted_at timestamptz,
+    proof jsonb,
+    response text NOT NULL DEFAULT 'aucune' CHECK (response IN ({_sql_values(RECRUITER_RESPONSES)})),
+    response_at timestamptz,
+    followup_at timestamptz,
+    answers jsonb NOT NULL DEFAULT '{{}}',
+    notes text,
+    trace jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((approved_at IS NULL) = (approved_via IS NULL)),
+    CHECK (status <> 'validee' OR approved_at IS NOT NULL),
+    CHECK (status <> 'envoyee' OR (proof IS NOT NULL AND submitted_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS applications_dedup_key ON applications (dedup_key);
 """
 
 

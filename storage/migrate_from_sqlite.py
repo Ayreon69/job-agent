@@ -69,8 +69,13 @@ def import_offers(conn: psycopg.Connection, offers: list[dict], *, replace: bool
             "--replace pour la vider d'abord (uniquement avant la bascule, voir le docstring)."
         )
     if existing:
+        # Candidatures record what was sent in the candidate's name: never
+        # wiped by a bulk re-import.
+        applications = conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0]
+        if applications:
+            raise RuntimeError(f"{applications} candidature(s) en base : --replace refusé, rien écrit.")
         logger.info("--replace : suppression des %d offre(s) existantes et de leurs analyses.", existing)
-        conn.execute("TRUNCATE jobs, analyses")
+        conn.execute("TRUNCATE jobs, analyses, applications")
 
     # COPY streams every row in one statement: the bulk-load path of
     # Postgres, much faster than one INSERT per row over the network.
