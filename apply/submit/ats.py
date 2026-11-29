@@ -264,6 +264,24 @@ def server_answer(response) -> str:
     return f"POST {urlsplit(response.url).path} → {response.status}" + (f" : {text.strip()[:240]}" if text.strip() else "")
 
 
+def form_accepted(posts: list, action: str):
+    """The response to the form's own request (its action, not analytics)
+    when the site accepted it (status below 400); None otherwise."""
+    from urllib.parse import urlsplit
+
+    if not action:
+        return None
+    path = urlsplit(action).path
+    return next((r for r in posts if urlsplit(r.url).path == path and r.status < 400), None)
+
+
+def holds_value(page, values: list[str]) -> bool:
+    """Whether a field of the page still holds one of these values (the
+    candidate's email: the form was not reset)."""
+    return any(page.evaluate("v => [...document.querySelectorAll('input, textarea')].some(e => e.value === v)", v)
+               for v in values if v)
+
+
 def after_fill(page) -> str | None:
     """What a filled page shows that stops the run, before any click: an
     anti-robot check, a sign-in that appears once the email is typed
@@ -469,6 +487,8 @@ class AtsSubmitter:
                 # The site's own answer to the sending click (status, short
                 # text): an empty form after the click is otherwise unreadable.
                 site = registrable(page.url)
+                action = page.locator(f'[data-ja-btn="{final.key}"]').evaluate(
+                    "e => e.form ? (e.getAttribute('formaction') ? e.formAction : e.form.action) : ''")
                 posts: list = []
                 page.on("response", lambda r: posts.append(r) if r.request.method == "POST"
                         and registrable(r.url) == site else None)
@@ -495,6 +515,16 @@ class AtsSubmitter:
                 if errors and final_button(read_buttons(page)):
                     return result("a_completer", "le site a refusé le formulaire (rien n'est parti) : "
                                                  + " | ".join(errors))
+                # Sites that show no confirmation at all (seen on a real
+                # site, session 31: the candidate's own send looked the
+                # same): the form's own request accepted, no error, and the
+                # form back empty is the proof, weaker than a confirmation.
+                accepted = form_accepted(posts, action)
+                if accepted and not errors and not holds_value(page, values.get("email") or []):
+                    return result("envoyee", "envoi accepté par le site, formulaire revenu vide (aucune "
+                                             "confirmation affichée par ce site)",
+                                  proof={"signal": "formulaire accepté puis vidé", "reponse": server_answer(accepted),
+                                         "capture": shot, "url": page.url})
                 return result("incertain", f"clic sur « {final.text} » sans confirmation lisible : vérifier sur "
                                            "le site ou dans les mails"
                               + (" ; réponse du site : " + " | ".join(answered) if answered

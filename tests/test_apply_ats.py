@@ -165,13 +165,44 @@ def rules_runner(system: str, prompt: str, schema: dict, model: str, effort: str
     return {"structured_output": {"champs": out}}
 
 
-def run(tmp: Path, page: str, dry_run: bool, answers: dict[str, str] | None = None, mem: str = "m.yaml"):
+def serve_fixtures():
+    """A local HTTP server for the pages that really POST: GET serves the
+    fixtures; POST /applications answers 200 with the empty form again
+    (accepted, no confirmation), POST /applications_ko answers 500."""
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(FIXTURES), **kw)
+
+        def log_message(self, *a) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            ok = self.path == "/applications"
+            body = (FIXTURES / "sans_confirmation.html").read_bytes() if ok else b"erreur"
+            self.send_response(200 if ok else 500)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def run(tmp: Path, page: str, dry_run: bool, answers: dict[str, str] | None = None, mem: str = "m.yaml",
+        base: str | None = None):
     page, _, query = page.partition("?")
     folder = tmp / (page.replace(".html", "") + (f"_{query}" if query else ""))
     folder.mkdir(exist_ok=True)
     (folder / "cv.pdf").write_bytes(b"%PDF-1.4 cv")
     (folder / "lettre.pdf").write_bytes(b"%PDF-1.4 lettre")
-    app = SubmissionInput(job_id=1, url=(FIXTURES / page).as_uri() + (f"?{query}" if query else ""), title="Data Analyst", company="Exemple SA",
+    url = (f"{base}/{page}" if base else (FIXTURES / page).as_uri()) + (f"?{query}" if query else "")
+    app = SubmissionInput(job_id=1, url=url, title="Data Analyst", company="Exemple SA",
                           cv_pdf=folder / "cv.pdf", letter_pdf=folder / "lettre.pdf",
                           letter_text="Lyon, le 1er décembre\n\nObjet : candidature\n\nMadame, Monsieur,\n\nTexte.",
                           candidate=CAND, captures_dir=folder / "captures", zone="suisse_romande",
@@ -247,6 +278,18 @@ def test_browser(tmp: Path) -> None:
     check("même lieu : numéros de rue et postal", (same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 1, 1200 Genève"),
                                                    same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 3, 1200 Genève")),
           (True, False))
+    server = serve_fixtures()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        r = run(tmp, "sans_confirmation.html", dry_run=False, base=base)
+        check("site sans confirmation : envoi accepté (200) puis formulaire vide → envoyee, preuve plus faible",
+              (r.outcome, (r.proof or {}).get("signal"), (r.proof or {}).get("reponse", "").startswith("POST /applications → 200")),
+              ("envoyee", "formulaire accepté puis vidé", True))
+        r = run(tmp, "sans_confirmation.html?ko", dry_run=False, base=base)
+        check("site sans confirmation : envoi refusé (500) → incertain, jamais envoyee",
+              (r.outcome, "applications_ko → 500" in r.reason), ("incertain", True))
+    finally:
+        server.shutdown()
     check("anti-robot FriendlyCaptcha reconnu", captcha_in('<div class="frc-captcha" data-sitekey="x"></div>'),
           "frc-captcha")
 
