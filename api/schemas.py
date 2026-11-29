@@ -108,3 +108,39 @@ class VerdictResponse(BaseModel):
 
 class OwnerResponse(BaseModel):
     owner: bool = Field(description="The request carries the owner token (Authorization: Bearer <OWNER_TOKEN>)")
+
+
+class ApplicationSummary(BaseModel):
+    """One candidature (storage/applications.py) with its offer. Owner only."""
+    job_id: int
+    status: str = Field(description="Statut de candidature : brouillon, en_attente, validee, envoyee, a_completer, erreur, ignoree")
+    title: str
+    company: str | None
+    location: str | None
+    url: str
+    score: int | None
+    geography_zone: str | None
+    source: str
+    offer_archived: bool = Field(description="The offer is no longer seen by the scrapers (archived_at set)")
+    channel: str | None = Field(description="Where the candidature would go: hellowork, jobup, externe, email, linkedin_offsite...")
+    destination: str | None = Field(description="Employer URL or e-mail address, when known")
+    ats: str | None
+    lang: str | None
+    files_hash: str | None = Field(description="Fingerprint of the CV and letter PDFs; send it back to approve exactly these files")
+    prepared_at: str | None
+    approved_at: str | None
+    approved_via: str | None
+    submitted_at: str | None
+    response: str = Field(description="Réponse du recruteur : aucune, automatique, entretien, test, refus, offre")
+    notes: str | None
+    updated_at: str
+
+
+class ApplicationDetail(ApplicationSummary):
+    notif_markdown: str | None = Field(description="Summary for the decision: company fact, gaps, channel, checks")
+    letter_text: str | None
+    trace: list[dict] = Field(description="Every step recorded for this candidature, oldest first")
+
+
+class ApprovalRequest(BaseModel):
+    files_hash: str = Field(description="files_hash of the dossier the owner was shown; 409 if it changed since")

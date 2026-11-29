@@ -29,8 +29,6 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from scraper.cross_source import company_key
-from scraper.jobup import normalize_title
 from storage.db import APPROVAL_CHANNELS
 
 # A company name that says « unknown »: two such offers are not the same
@@ -51,7 +49,13 @@ def _event(name: str, **fields: Any) -> Jsonb:
 
 def dedup_key(company: str | None, title: str, job_id: int) -> str:
     """« company|title », normalized like the cross-source twin check. An
-    unknown company gets a key of its own: it cannot prove a duplicate."""
+    unknown company gets a key of its own: it cannot prove a duplicate.
+
+    Imported here: scraper.jobup loads Playwright, which the API (that
+    imports this module but never calls this function) must not (ADR-008)."""
+    from scraper.cross_source import company_key
+    from scraper.jobup import normalize_title
+
     key = company_key(company)
     if not key or any(key.startswith(a) for a in _ANONYMOUS):
         return f"?{job_id}|{normalize_title(title)}"
