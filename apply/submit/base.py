@@ -72,6 +72,8 @@ class SubmissionResult:
     question: str | None = None   # rule 8: what to ask the candidate
     questions: list[dict] = field(default_factory=list)   # [{question, options}] still to answer
     answers: dict | None = None   # how each question was answered, and from what
+    retryable: bool = True        # a_completer: may the candidate relaunch it? False when a rerun cannot
+                                  # help or could send twice (e.g. the site already shows it sent)
 
     def to_trace(self) -> dict:
         """JSON for applications.trace (paths relative to the dossier)."""

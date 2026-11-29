@@ -965,6 +965,17 @@ refusé), `a_completer` (bloqué avant l'envoi), `incertain` (clic fait, pas
 de confirmation) qui devient `a_completer` avec la raison et n'est **jamais**
 relancé, pour ne pas postuler deux fois.
 
+**Resoumission.** Un `a_completer` laissé par un soumetteur **avant** son
+clic final (CV non pris, session expirée, champ inconnu…) peut repasser au
+soumetteur, une fois la cause corrigée : bouton « 🔁 Resoumettre » sous le
+compte rendu, ou `/soumettre <offre>`. `retry_blocker` (storage) décide :
+dernier passage = `soumission_a_completer` en réel, fichiers toujours ceux
+validés, pas exclu par le soumetteur (`retryable=False`, par exemple jobup
+qui affiche déjà la candidature envoyée). Jamais après un envoi incertain.
+La candidature repasse `validee` (événement `resoumission`, avec le geste
+et la raison précédente) puis le soumetteur tourne, avec tous ses
+garde-fous.
+
 **HelloWork.** Sans connexion, le formulaire crée un compte (case CGU puis
 code par mail) : jamais fait, vu comme « session expirée » → `a_completer`.
 Connecté : prénom, nom, email pré-remplis par le compte (comparés au

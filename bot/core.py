@@ -27,7 +27,7 @@ from bot import messages
 from bot.telegram import TelegramClient, TelegramError
 from storage.applications import (
     ApplicationConflict, approve, counts_by_status, get_application, ignore, pending_questions, record_event,
-    save_answer, to_notify,
+    reopen_for_retry, retry_blocker, save_answer, to_notify,
 )
 
 logger = logging.getLogger(__name__)
@@ -170,8 +170,16 @@ class Bot:
                 return
             job_id = int(args[0])
             with self.connect() as conn:
-                conn.execute("SET TRANSACTION READ ONLY")
                 url = conn.execute("SELECT url FROM jobs WHERE id = %s", (job_id,)).fetchone()
+                app = get_application(conn, job_id) if url else None
+                if app is not None and app["status"] == "a_completer":
+                    # /soumettre on a stopped candidature is the resubmission gesture.
+                    try:
+                        reopen_for_retry(conn, job_id, via="telegram:/soumettre")
+                    except ApplicationConflict as exc:
+                        self.client.send_message(self.chat_id, messages._e(str(exc)))
+                        return
+                    logger.info("Candidature %d : resoumise via /soumettre", job_id)
             if url is None:
                 self.client.send_message(self.chat_id, f"Offre {job_id} introuvable.")
                 return
@@ -212,6 +220,20 @@ class Bot:
                 logger.info("Candidature %d : bouton d'une ancienne version, refusé", job_id)
                 return
             url = conn.execute("SELECT url, title FROM jobs WHERE id = %s", (job_id,)).fetchone()
+            if action == "rl" and self.submit:
+                self.client.edit_markup(self.chat_id, message_id, None)
+                try:
+                    reopen_for_retry(conn, job_id, via="telegram")
+                except ApplicationConflict as exc:
+                    self.client.answer_callback(cq["id"], str(exc)[:190])
+                    logger.info("Candidature %d : %s", job_id, exc)
+                    return
+                self.client.answer_callback(cq["id"], "Resoumise.")
+                logger.info("Candidature %d : resoumise via Telegram", job_id)
+                self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+                self.client.send_message(self.chat_id, f"🔁 Resoumission de « {messages._e(url[1])} » : je te dis ce "
+                                                       "qu'il en est.")
+                return
             if action == "ok":
                 self.client.edit_markup(self.chat_id, message_id, messages.confirm_keyboard(job_id, current, url[0]))
                 self.client.answer_callback(cq["id"], "Confirme pour valider.")
@@ -332,7 +354,13 @@ class Bot:
                 logger.exception("Soumission : erreur avant le site")
                 self._safe_send(f"⚠️ Soumission non lancée ({type(exc).__name__}). Voir applications/bot.log.")
                 continue
-            self.client.send_message(self.chat_id, messages.submission(report, url))
+            keyboard = None
+            if report.status == "a_completer":
+                with self.connect() as conn:
+                    app = get_application(conn, report.job_id)
+                if app is not None and retry_blocker(app) is None:
+                    keyboard = messages.retry_keyboard(report.job_id, app["files_hash"])
+            self.client.send_message(self.chat_id, messages.submission(report, url), keyboard)
             captures = [p for p in (report.result.captures if report.result else []) if p.exists()][:10]
             if captures:
                 self.client.send_documents(self.chat_id, captures)

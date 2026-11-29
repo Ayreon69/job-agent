@@ -185,7 +185,10 @@ voir `DOCUMENTATION.md`.
 - **Essai** — une soumission en `dry_run` : formulaire rempli, captures,
   aucun envoi, statut inchangé.
 - **Envoi incertain** — clic final fait sans confirmation lue : la
-  candidature passe `a_completer` et n'est jamais relancée automatiquement.
+  candidature passe `a_completer` et n'est jamais resoumise.
+- **Resoumission** — repasser au soumetteur une candidature qu'il a laissée
+  `a_completer` avant son clic final, sur un geste du candidat (🔁 ou
+  `/soumettre`). Ne pas confondre avec la **relance** (mail à J+7).
 - **Intitulé du poste actuel** (`role_title`) — Data Scientist ou Data
   Analyst, un seul par dossier, choisi selon l'offre.
 - **Preuve** (`proof`) — page de confirmation et capture, ou identifiant du

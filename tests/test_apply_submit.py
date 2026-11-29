@@ -441,6 +441,110 @@ def test_questions_flow(dsn: str, folder: Path) -> None:
     check("bouton d'une question déjà close : périmé", tg.calls[-1][1][0], "Question périmée.")
 
 
+def test_retry(dsn: str, folder: Path) -> None:
+    from storage.applications import reopen_for_retry, retry_blocker
+
+    class Scripted(FakeSubmitter):
+        """Returns the scripted results in order."""
+        def __init__(self) -> None:
+            super().__init__()
+            self.results: list[SubmissionResult] = []
+
+        def submit(self, application, dry_run):
+            self.calls.append((application, dry_run))
+            return self.results.pop(0)
+
+    sub = Scripted()
+    common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
+    tg = FakeTelegram()
+    bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
+              lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
+              submit=lambda job_id: submit_application(job_id, submitters=[sub], **common),
+              submit_mode=lambda app: submit_mode(app, [sub]))
+    os.environ["SUBMIT_REAL"] = "faux"
+    say = lambda text: bot.handle({"update_id": 5, "message": {"text": text, "chat": {"id": OWNER},
+                                                               "from": {"id": OWNER}}})
+    with connect(dsn) as conn:
+        a = _job(conn, "rl1", "Data Analyst relance")
+        h = _validated(conn, folder, a)
+        check("resoumission : une candidature validée ne se resoumet pas", "statut validee" in retry_blocker(
+            get_application(conn, a)), True)
+
+    # 1. Stopped before the final click → 🔁 offered; the click resubmits.
+    sub.results = [SubmissionResult("a_completer", "CV non pris"),
+                   SubmissionResult("envoyee", "confirmé", proof={"confirmation": "envoyée", "capture": "x.png"})]
+    say(f"/soumettre {a}")
+    bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    keyboards = [c[1][1] for c in tg.calls if c[0] == "message" and c[1][1]]
+    check("arrêt avant envoi : bouton 🔁 sous le compte rendu",
+          [b["text"] for k in keyboards for row in k["inline_keyboard"] for b in row], ["🔁 Resoumettre"])
+    tg.calls.clear()
+    bot.handle({"update_id": 6, "callback_query": {
+        "id": "cb", "data": messages.callback("rl", a, h), "from": {"id": OWNER},
+        "message": {"message_id": 3, "chat": {"id": OWNER}}}})
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    events = [e["event"] for e in row["trace"]]
+    check("🔁 : remise en validee tracée, soumetteur repassé",
+          (events[-2:], row["trace"][-2]["via"], len(sub.calls), row["status"]),
+          (["resoumission", "envoi_soumetteur"], "telegram", 2, "envoyee"))
+
+    # 2. /soumettre on a stopped candidature = the same gesture.
+    with connect(dsn) as conn:
+        b = _job(conn, "rl2", "Data Analyst relance 2")
+        _validated(conn, folder, b)
+    sub.results = [SubmissionResult("a_completer", "session expirée"), SubmissionResult("a_completer", "encore")]
+    say(f"/soumettre {b}")
+    bot.wait_submissions(30)
+    bot.tick()
+    say(f"/soumettre {b}")
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, b)
+    check("/soumettre sur à compléter : resoumission tracée", ([e["event"] for e in row["trace"]][-2:],
+                                                         row["trace"][-2]["via"], row["status"]),
+          (["resoumission", "soumission_a_completer"], "telegram:/soumettre", "a_completer"))
+
+    # 3. Never after an uncertain send, never when the submitter excluded it.
+    with connect(dsn) as conn:
+        c = _job(conn, "rl3", "Data Analyst incertain")
+        _validated(conn, folder, c)
+        d = _job(conn, "rl4", "Data Analyst déjà envoyée")
+        _validated(conn, folder, d)
+    sub.results = [SubmissionResult("incertain", "clic sans confirmation"),
+                   SubmissionResult("a_completer", "le site l'affiche déjà envoyée", retryable=False)]
+    for job in (c, d):
+        say(f"/soumettre {job}")
+        bot.wait_submissions(30)
+    tg.calls.clear()
+    bot.tick()
+    check("incertain ou exclu : pas de bouton 🔁", [c_[1][1] for c_ in tg.calls if c_[0] == "message"],
+          [None, None])
+    tg.calls.clear()
+    say(f"/soumettre {c}")
+    say(f"/soumettre {d}")
+    check("/soumettre refusé, raison dite, rien lancé",
+          (["incertain" in m[1][0] for m in tg.calls], ["exclue" in m[1][0] for m in tg.calls], len(sub.calls)),
+          ([True, False], [False, True], 6))
+    with connect(dsn) as conn:
+        try:
+            reopen_for_retry(conn, c, via="test")
+            refused = False
+        except ApplicationConflict:
+            refused = True
+        check("storage : envoi incertain jamais remis en validee", (refused, get_application(conn, c)["status"]),
+              (True, "a_completer"))
+        conn.execute("UPDATE applications SET files_hash = 'autre' WHERE job_id = %s", (b,))
+        check("dossier changé depuis la validation : pas de resoumission",
+              "dossier a changé" in retry_blocker(get_application(conn, b)), True)
+    os.environ.pop("SUBMIT_REAL")
+
+
 def main() -> None:
     test_pure()
     test_hellowork()
@@ -452,6 +556,7 @@ def main() -> None:
         test_run(dsn, Path(tmp))
         test_bot(dsn, Path(tmp))
         test_questions_flow(dsn, Path(tmp))
+        test_retry(dsn, Path(tmp))
     print(f"{'Tous les' if not failures else failures} cas {'passés' if not failures else 'en échec'}")
     if failures:
         raise SystemExit(1)

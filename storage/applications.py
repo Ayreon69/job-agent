@@ -277,14 +277,58 @@ def record_submission(conn: psycopg.Connection, job_id: int, *, submitter: str, 
     raise ValueError(f"issue de soumission inattendue en mode réel : {outcome!r}")
 
 
+SUBMISSION_EVENTS = ("questions_posees", "essai_soumission", "envoi_soumetteur", "soumission_a_completer",
+                     "soumission_incertain")
+
+
+def _last_submission(app: dict) -> dict | None:
+    return next((e for e in reversed(app.get("trace") or []) if e.get("event") in SUBMISSION_EVENTS), None)
+
+
 def pending_questions(app: dict) -> list[dict]:
     """The questions of the last stop on questions ([{question, options}]),
     an empty list if the last submission did not stop on questions."""
-    for event in reversed(app.get("trace") or []):
-        if event.get("event") in ("questions_posees", "essai_soumission", "envoi_soumetteur",
-                                  "soumission_a_completer", "soumission_incertain"):
-            return list(event.get("questions") or []) if event["event"] == "questions_posees" else []
-    return []
+    last = _last_submission(app)
+    return list(last.get("questions") or []) if last and last["event"] == "questions_posees" else []
+
+
+def retry_blocker(app: dict) -> str | None:
+    """Why this candidature cannot be resubmitted; None if it can. Only a
+    submitter's stop BEFORE the final click, in real mode, on the files
+    still validated: never after an uncertain send (it may have left),
+    never when the submitter excluded it (the site already shows it sent)."""
+    if app["status"] != "a_completer":
+        return f"statut {app['status']} : seule une candidature à compléter se resoumet"
+    last = _last_submission(app)
+    if last is None or last["event"] == "soumission_incertain":
+        return ("envoi incertain : jamais resoumis, vérifier sur le site" if last
+                else "pas laissée à compléter par un soumetteur")
+    if last["event"] != "soumission_a_completer":
+        return "pas laissée à compléter par un soumetteur"
+    if last.get("retryable") is False:
+        return f"exclue par le soumetteur : {last.get('reason')}"
+    if not (app["files_hash"] and app["files_hash"] == app["approved_hash"] == last.get("files_hash")):
+        return "le dossier a changé depuis la validation"
+    return None
+
+
+def reopen_for_retry(conn: psycopg.Connection, job_id: int, *, via: str) -> dict:
+    """Back to validee for a new submitter run, on the candidate's explicit
+    gesture (🔁 or /soumettre), traced as `resoumission`. The validated files
+    are unchanged (retry_blocker checks it): the original validation holds."""
+    current = get_application(conn, job_id)
+    if current is None:
+        raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
+    if (why := retry_blocker(current)) is not None:
+        raise ApplicationConflict(f"candidature {job_id} non resoumissible : {why}")
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(
+            "UPDATE applications SET status = 'validee', notes = NULL, trace = trace || %s, updated_at = now() "
+            "WHERE job_id = %s AND status = 'a_completer' RETURNING *",
+            (_event("resoumission", via=via, raison_precedente=current["notes"]), job_id)).fetchone()
+    if row is None:
+        raise ApplicationConflict(f"candidature {job_id} modifiée entre-temps")
+    return row
 
 
 def save_answer(conn: psycopg.Connection, job_id: int, *, key: str, question: str, answer: str, via: str) -> dict:

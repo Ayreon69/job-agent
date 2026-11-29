@@ -56,6 +56,12 @@ def confirm_keyboard(job_id: int, files_hash: str, url: str) -> dict:
     ]}
 
 
+def retry_keyboard(job_id: int, files_hash: str) -> dict:
+    """Under an « À compléter » a submitter left before its final click."""
+    return {"inline_keyboard": [[{"text": "🔁 Resoumettre",
+                                  "callback_data": callback("rl", job_id, files_hash)}]]}
+
+
 SubmitMode = tuple[str, bool] | None   # (submitter name, dry_run), None: no submitter for the channel
 
 

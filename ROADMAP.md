@@ -3717,7 +3717,21 @@ automatique après la dernière réponse.
   `apply/check.py`) → Telegram. Issue `questions`, événements
   `questions_posees` / `reponse_candidat`, reprise du soumetteur.
 - Tests : fixture jobup synthétique, réponses, boucle bot questions → reprise.
+- Essais réels jobup : 7230 arrêté sur 4 questions, reprise automatique
+  après les réponses, page de relecture atteinte sans envoi. 8115 : jobup
+  affichait une candidature déjà envoyée par le candidat lui-même ;
+  désormais signalé comme tel (jamais `envoyee` par le soumetteur).
+- Bot : dossiers préparés hors du bot envoyés sous 5 min (avant : au
+  redémarrage seulement).
+- jobup passé en réel (choix de l'utilisateur). Premier envoi réel arrêté :
+  `#cv-upload-input` est le champ de la **lettre**, le CV y est parti ; le
+  contrôle « CV dans la section CV » a tout arrêté avant « Continuer ».
+  Corrigé (champ de la section CV, restes retirés, CV présent une seule
+  fois) et vérifié sur le brouillon, sans envoi.
+- Resoumission (choix de l'utilisateur : bouton 🔁 + `/soumettre`, arrêts
+  avant envoi seulement) : `retry_blocker`, `reopen_for_retry`, événement
+  `resoumission`, tests.
 
 **Pas fait :**
 - Soumetteur ATS générique (mapping des champs par `claude -p`).
-- jobup en réel : après lecture des captures d'essai.
+- Premier envoi réel jobup (7230, par resoumission) : pas encore fait.
