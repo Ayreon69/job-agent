@@ -932,6 +932,56 @@ lot à la demande, `/recap` envoie le récap.
 ne la lit qu'au démarrage, après un lot et quand le propriétaire agit,
 jamais à chaque tour de boucle.
 
+### 5.9 `apply/submit/` — les soumetteurs (phase 4, sur le PC)
+
+Un soumetteur remplit le formulaire d'un canal avec un dossier **validé**.
+Interface commune (`base.py`) : `can_handle(url)` et
+`submit(application, dry_run) -> SubmissionResult`. Chaque valeur tapée est
+listée avec sa source (`profil:email`, `dossier:lettre.txt`…), avec les
+champs vus et les captures : c'est la trace de ce qui a été soumis au nom du
+candidat (`applications.trace`).
+
+| Module | Rôle |
+|---|---|
+| `run.py` | Garde-fous, choix du soumetteur, mode, enregistrement. `python -m apply.submit.run --job-id N [--essai]`. |
+| `hellowork.py` | Formulaire de candidature HelloWork, session connectée. |
+| `browser.py` | Chrome installé, un profil par site dans `applications/.navigateur/<site>/` (hors git). |
+| `login.py` | `python -m apply.submit.login hellowork` : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
+
+**Garde-fous, avant d'ouvrir un navigateur.** Candidature `validee`,
+fichiers identiques aux validés en base (`approved_hash`) et sur disque ;
+aucune candidature au même poste déjà `envoyee` ; un soumetteur connaît le
+canal, sinon « envoi à la main » ; en mode réel, plafond `SUBMIT_DAILY_CAP`
+(10) d'envois automatiques par jour. Neon n'est pas tenu ouvert pendant que
+le navigateur travaille.
+
+**Modes.** Essai par défaut : formulaire rempli, captures, pas de clic
+final, statut inchangé (événement `essai_soumission`). Réel seulement pour
+les soumetteurs listés dans `SUBMIT_REAL` (`.env`), après avoir vu leurs
+captures. Issues en réel : `envoyee` (page de confirmation + capture, sinon
+refusé), `a_completer` (bloqué avant l'envoi), `incertain` (clic fait, pas
+de confirmation) qui devient `a_completer` avec la raison et n'est **jamais**
+relancé, pour ne pas postuler deux fois.
+
+**HelloWork.** Sans connexion, le formulaire crée un compte (case CGU puis
+code par mail) : jamais fait, vu comme « session expirée » → `a_completer`.
+Connecté : prénom, nom, email pré-remplis par le compte (comparés au
+profil), message au recruteur = la lettre à partir de la formule d'appel
+(2900 caractères au plus), CV ciblé téléversé sous `CV_Prenom_Nom.pdf`. Ce
+téléversement part chez HelloWork dès le choix du fichier : en essai il
+n'est **pas** fait, le compte rendu dit quel fichier partirait. « Postuler »
+vaut acceptation des CGU HelloWork. CAPTCHA, champ obligatoire inconnu
+(règle 8) ou formulaire absent → `a_completer`. Pourquoi Chrome lancé
+normalement pour la connexion : un navigateur piloté s'annonce comme
+automatisé et les pages de connexion le refusent ; masquer ce signal serait
+contourner un contrôle anti-robot.
+
+**Bot.** La notification dit d'avance ce que fera ✅ (essai, envoi réel, ou
+envoi à la main). Après ✅ confirmé, la soumission part dans un fil à part ;
+le compte rendu (champs, sources, issue) et les captures arrivent dans le
+chat. `/soumettre <offre>` fait de même pour un dossier validé sur le
+dashboard.
+
 ## 6. Règles métier critiques
 
 Ces règles viennent de `CLAUDE.md` et **conditionnent tout le pipeline** —

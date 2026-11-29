@@ -3659,3 +3659,38 @@ en base (`telegram`, empreinte identique aux PDF reçus).
 - `APPROVAL_MODE=opt_out` : pas codé (demande un ADR, canal par canal).
 - Messages « ✅ Envoyé » / « ⚠️ À compléter » : avec les soumetteurs (phase 4).
 - Prochaine étape : phase 4, soumetteur HelloWork en `dry_run`.
+
+## Session 30 — phase 4 : soumetteurs, HelloWork en essai (2026-11-29)
+
+Choix de l'utilisateur : socle + HelloWork d'abord ; essai lancé
+automatiquement après ✅, captures sur Telegram ; connexion HelloWork avec
+son compte existant (aucun compte créé par l'agent).
+
+**Fait (détail en DOCUMENTATION §5.9) :**
+- `apply/submit/` : interface commune, garde-fous (validée, mêmes fichiers,
+  pas de doublon envoyé, plafond quotidien), modes essai/réel
+  (`SUBMIT_REAL`), trace complète, envoi incertain jamais relancé.
+- Soumetteur HelloWork sur la session connectée (profil Chrome dédié) ;
+  formulaire connecté relevé en fixture nettoyée ; essai réel sur une vraie
+  offre : champs remplis, ni téléversement ni clic.
+- Bot : notif qui annonce l'effet de ✅, essai après validation, compte
+  rendu + captures, `/soumettre`.
+- Connexion : Edge piloté par Playwright refusé par la page de connexion ;
+  remplacé par Chrome lancé normalement (pas de masquage du signal
+  d'automatisation).
+- Décision du candidat : un seul intitulé (Data Scientist ou Data Analyst)
+  par dossier, choisi par le modèle (`role_title`), contrôlé en Python ;
+  intérêt pour l'IA ajouté au profil, citable seulement pour une offre IA.
+- Trouvé : une lettre locale de la phase 1 (hors base) parlait du conjoint,
+  antérieure au garde-fou actuel.
+- `tests/test_apply_submit.py` (fixtures HelloWork), tests de l'intitulé.
+
+**Pas fait :**
+- Mode réel HelloWork non essayé : téléversement du CV et lecture de la
+  confirmation seront vérifiés au premier envoi réel.
+- Réponse à une question hors profil (règle 8) : posée sur Telegram, pas
+  encore réutilisée.
+- Validation sur le dashboard : pas d'essai automatique (`/soumettre`).
+- Secret CI `JOB_AGENT_PROFILE` à rafraîchir (profil modifié).
+- Soumetteurs suivants : jobup / ATS externes (mapping LLM), email.
+

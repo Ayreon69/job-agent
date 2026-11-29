@@ -180,7 +180,14 @@ voir `DOCUMENTATION.md`.
   « Postuler » d'une offre.
 - **Soumetteur** — le module qui envoie une candidature sur un canal
   (`can_handle`, `submit`). Démarre toujours en **`dry_run`** : il remplit,
-  capture, et n'envoie pas.
+  capture, et n'envoie pas. En réel seulement s'il est listé dans
+  `SUBMIT_REAL`.
+- **Essai** — une soumission en `dry_run` : formulaire rempli, captures,
+  aucun envoi, statut inchangé.
+- **Envoi incertain** — clic final fait sans confirmation lue : la
+  candidature passe `a_completer` et n'est jamais relancée automatiquement.
+- **Intitulé du poste actuel** (`role_title`) — Data Scientist ou Data
+  Analyst, un seul par dossier, choisi selon l'offre.
 - **Preuve** (`proof`) — page de confirmation et capture, ou identifiant du
   mail envoyé. Sans preuve, pas de statut `envoyee`. Pour un **envoi
   manuel** (le candidat envoie lui-même un dossier validé, « Marquer comme
