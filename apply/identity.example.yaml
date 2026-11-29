@@ -1,0 +1,52 @@
+# Modèle de scoring/profile/identity.yaml (hors git). Valeurs fictives.
+# Coordonnées et repères fixes du CV : jamais envoyés au modèle, le gabarit
+# les injecte en Python (apply/render.py). Chaque chunk cité doit exister
+# dans scoring/profile/*.md ; les intitulés suivent le profil.
+
+name: Prénom Nom
+email: prenom.nom@example.com
+phone: "+33 6 00 00 00 00"
+links:
+  linkedin: linkedin.com/in/prenom-nom
+  github: github.com/pseudo
+  portfolio: exemple.fr
+
+# Adresse et ville de la lettre, selon la zone de l'offre.
+addresses:
+  france: {line: "69000 Lyon", city: "Lyon"}
+  suisse: {line: "1 rue Exemple, 1200 Genève", city: "Genève"}
+
+# Affichée seulement pour une offre en Suisse.
+nationality:
+  fr: "Nationalité française (UE)"
+  en: "French citizen (EU)"
+
+availability:
+  fr: "Disponible après un préavis de 3 mois"
+  en: "Available after a 3-month notice period"
+
+languages:
+  fr: "Français (natif) · Anglais (B2)"
+  en: "French (native) · English (B2)"
+
+experience:            # la première est l'emploi actuel (sert à l'ancienneté)
+  - key: actuel
+    company: Entreprise A
+    place: Lyon
+    start: 2022-09
+    title: {fr: "Data Analyst", en: "Data Analyst"}
+    dates: {fr: "Sept. 2022 – aujourd'hui", en: "Sept. 2022 – present"}
+    chunks:
+      - achievements::realisation_un
+      - achievements::realisation_deux
+
+projects:
+  - achievements::projet_un
+
+education:
+  - degree: {fr: "Master Statistiques", en: "Master's degree in Statistics"}
+    detail: {fr: "Université Exemple", en: "Université Exemple"}
+    dates: "2021 – 2023"
+
+certifications:
+  - {name: "Certification Exemple", issuer: Organisme, year: 2025}

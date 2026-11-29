@@ -124,7 +124,7 @@ export function render() {
         <h3>Toi</h3>
         <p class="stage-card__fig"><b>${judged}</b><span>offres jugées</span></p>
         <ul class="stage-card__lines"><li>en attente <b>${triageable().length - judged}</b></li></ul>
-        <p class="stage-card__text">La seule étape que l'agent ne fait jamais : décider, puis postuler. Aucune candidature ne part automatiquement.</p>
+        <p class="stage-card__text">La seule étape que l'agent ne fait jamais : décider. Aucune candidature ne part sans ton geste explicite sur l'offre.</p>
       </li>
     </ol>
 
@@ -143,7 +143,7 @@ export function render() {
     <section class="principles reveal" style="--d:3">
       <h2 class="principles__title">Trois règles non négociables</h2>
       <ol>
-        <li><b>Jamais de candidature automatique.</b><span>L'agent prépare, trie et explique. L'envoi reste un geste humain, toujours.</span></li>
+        <li><b>Rien ne part sans ton accord.</b><span>L'agent prépare, trie et explique. Chaque envoi suit un geste explicite sur l'offre, et reste prouvé.</span></li>
         <li><b>Un score honnête.</b><span>Le score aide à décider ; il n'est jamais gonflé pour rendre une offre plus séduisante qu'elle ne l'est.</span></li>
         <li><b>Rien d'inventé.</b><span>Aucune compétence n'est ajoutée au profil. Un écart est signalé comme un écart.</span></li>
       </ol>

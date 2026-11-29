@@ -1,8 +1,9 @@
 # Job Agent
 
 Pipeline multi-agents qui collecte des offres d'emploi, les score contre un profil
-indexé et rédige une analyse de candidature pour chacune. **Il ne soumet jamais
-de candidature** : il s'arrête à l'analyse, la décision reste humaine.
+indexé et rédige une analyse de candidature pour chacune. **Aucune candidature
+ne part sans un geste humain explicite** sur l'offre concernée (ADR-015) : la
+décision reste humaine.
 
 **Démo (lecture seule) :** https://job-agent-otyo.onrender.com/
 — instance gratuite mise en veille, le premier chargement prend environ une minute.

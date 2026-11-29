@@ -41,20 +41,25 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Response
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from api.schemas import (
     AnalyzeRequest,
     AnalyzeResponse,
+    ApplicationDetail,
+    ApplicationSummary,
+    ApprovalRequest,
     HealthChecks,
     HealthResponse,
     OfferDetailResponse,
     OfferSummary,
     OwnerResponse,
+    SentRequest,
     VerdictRequest,
     VerdictResponse,
 )
+from storage import applications as apps
 from storage.db import USER_VERDICTS, close_pool, connect, open_pool, parse_published_at, set_user_verdict
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -107,7 +112,7 @@ app = FastAPI(
     title="job-agent API",
     description=(
         "Wraps the existing scoring -> generation orchestrator (sessions 3-5) over HTTP. "
-        "Never submits a candidacy automatically — see CLAUDE.md."
+        "Never submits a candidacy: nothing is sent without an explicit human approval (ADR-015)."
     ),
     version="0.2.0",
     lifespan=lifespan,
@@ -201,7 +206,8 @@ def _published_at_sortable(raw: str | None) -> str | None:
 
 OFFER_COLUMNS = (
     "id, title, location, company, url, status, published_at, scraped_at, last_seen_at, user_verdict, "
-    "score, geography_zone, sector, gaps_count, uncertain_count, source, contract_type, salary, experience"
+    "score, geography_zone, sector, gaps_count, uncertain_count, source, contract_type, salary, experience, "
+    "interest_prob"
 )
 
 
@@ -215,6 +221,8 @@ def _summary_fields(row: dict, owner: bool) -> dict:
         "first_seen_at": _iso_utc(row["scraped_at"]), "last_seen_at": _iso_utc(row["last_seen_at"]),
         # The owner's own triage: never sent to a visitor.
         "user_verdict": row["user_verdict"] if owner else None, "source": row["source"],
+        # Learned from that triage, so just as private.
+        "interest_prob": row["interest_prob"] if owner else None,
         "contract_type": row["contract_type"], "salary": row["salary"], "experience": row["experience"],
     }
 
@@ -350,6 +358,125 @@ def set_offer_verdict(offer_id: int, request: VerdictRequest) -> VerdictResponse
         set_user_verdict(conn, offer_id, request.verdict)
 
     return VerdictResponse(id=offer_id, user_verdict=request.verdict)
+
+
+# ---------------------------------------------------------------------
+# Candidatures (ADR-015) — owner only: everything here is personal.
+# ---------------------------------------------------------------------
+
+def _application_fields(row: dict) -> dict:
+    fields = {name: row[name] for name in ApplicationSummary.model_fields if name in row}
+    fields["offer_archived"] = row["archived_at"] is not None
+    for name in ("prepared_at", "approved_at", "submitted_at", "updated_at"):
+        fields[name] = _iso_utc(row[name])
+    return fields
+
+
+def _application_row(conn, job_id: int) -> dict:
+    rows = _fetch_dicts(
+        conn,
+        f"SELECT {apps.LIST_COLUMNS}, a.notif_markdown, a.letter_text, a.trace, a.proof "
+        "FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.job_id = %s",
+        (job_id,),
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"Aucune candidature pour l'offre {job_id}")
+    return rows[0]
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+@app.get("/applications", response_model=list[ApplicationSummary], dependencies=[Depends(require_owner)])
+def list_applications(response: Response) -> list[ApplicationSummary]:
+    """Every candidature with its offer, most recently changed first."""
+    with connect() as conn:
+        rows = apps.list_applications(conn)
+    _no_store(response)
+    return [ApplicationSummary(**_application_fields(row)) for row in rows]
+
+
+@app.get("/applications/{job_id}", response_model=ApplicationDetail, dependencies=[Depends(require_owner)])
+def get_application(job_id: int, response: Response) -> ApplicationDetail:
+    with connect() as conn:
+        row = _application_row(conn, job_id)
+    _no_store(response)
+    return ApplicationDetail(**_application_fields(row), notif_markdown=row["notif_markdown"],
+                             letter_text=row["letter_text"], trace=row["trace"], proof=row["proof"])
+
+
+# The CV and letter as rendered on the candidate's PC (apply/render.py). The
+# content comes from a model fed with an offer, i.e. from outside: served
+# with a CSP that forbids any script, frame or external load, on top of the
+# sandboxed iframe the dashboard puts it in.
+_DOSSIER_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+
+
+@app.get("/applications/{job_id}/{document}.html", response_class=HTMLResponse,
+         dependencies=[Depends(require_owner)], include_in_schema=False)
+def application_document(job_id: int, document: str) -> HTMLResponse:
+    column = {"cv": "cv_html", "lettre": "letter_html"}.get(document)
+    if column is None:
+        raise HTTPException(status_code=404, detail=f"Document inconnu : {document}")
+    with connect() as conn:
+        row = conn.execute(f"SELECT {column} FROM applications WHERE job_id = %s", (job_id,)).fetchone()
+    if row is None or row[0] is None:
+        raise HTTPException(status_code=404, detail=f"Pas de {document} pour l'offre {job_id}")
+    return HTMLResponse(row[0], headers={"Cache-Control": "private, no-store", "Content-Security-Policy": _DOSSIER_CSP,
+                                         "X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/applications/{job_id}/approve", response_model=ApplicationSummary, dependencies=[Depends(require_owner)])
+def approve_application(job_id: int, request: ApprovalRequest) -> ApplicationSummary:
+    """The « Postuler » button (ADR-015): validates exactly the dossier the
+    owner was shown (files_hash). Nothing is sent from here: a submitter
+    picks validated candidatures up later (phase 4). 404 without a
+    candidature, 409 if it is not en_attente or the dossier changed."""
+    with connect() as conn:
+        _application_row(conn, job_id)
+        try:
+            apps.approve(conn, job_id, via="dashboard", files_hash=request.files_hash)
+        except apps.ApplicationConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        row = _application_row(conn, job_id)
+    logger.info("Candidature %d validée depuis le dashboard", job_id)
+    return ApplicationSummary(**_application_fields(row))
+
+
+@app.post("/applications/{job_id}/ignore", response_model=ApplicationSummary, dependencies=[Depends(require_owner)])
+def ignore_application(job_id: int) -> ApplicationSummary:
+    """« Ignorer »: the owner declines, and withdraws a validation not yet
+    acted on. 404 without a candidature, 409 once sent or already ignored."""
+    with connect() as conn:
+        _application_row(conn, job_id)
+        try:
+            apps.ignore(conn, job_id, via="dashboard")
+        except apps.ApplicationConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        row = _application_row(conn, job_id)
+    logger.info("Candidature %d ignorée depuis le dashboard", job_id)
+    return ApplicationSummary(**_application_fields(row))
+
+
+@app.post("/applications/{job_id}/sent", response_model=ApplicationSummary, dependencies=[Depends(require_owner)])
+def mark_application_sent(job_id: int, request: SentRequest) -> ApplicationSummary:
+    """« Marquer comme envoyée »: the owner applied themself, after
+    validating (or when a submitter left it a_completer), and records what
+    proves it. 404 without a candidature, 409 from any other status, 422 for
+    a date in the future or before the dossier."""
+    with connect() as conn:
+        _application_row(conn, job_id)
+        try:
+            apps.mark_sent(conn, job_id, via="dashboard", proof_note=request.proof_note,
+                           submitted_on=request.submitted_on)
+        except apps.ApplicationConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        row = _application_row(conn, job_id)
+    logger.info("Candidature %d marquée envoyée depuis le dashboard", job_id)
+    return ApplicationSummary(**_application_fields(row))
 
 
 @app.post("/analyze", response_model=AnalyzeResponse, dependencies=[Depends(require_owner)])

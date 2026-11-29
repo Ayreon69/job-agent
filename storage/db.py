@@ -37,6 +37,12 @@ JOB_STATUSES = ("nouveau", "analyse", "a_valider_geographie", "echec")
 # recalculé ni influencé par l'agent. NULL = pas encore trié.
 USER_VERDICTS = ("interessante", "peut_etre", "pas_interessante")
 
+# Candidature (ADR-015, GLOSSARY « Candidature ») : statut de candidature,
+# geste de validation et réponse du recruteur.
+APPLICATION_STATUSES = ("brouillon", "en_attente", "validee", "envoyee", "a_completer", "erreur", "ignoree")
+APPROVAL_CHANNELS = ("telegram", "dashboard", "opt_out")
+RECRUITER_RESPONSES = ("aucune", "automatique", "entretien", "test", "refus", "offre")
+
 
 def _sql_values(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{v}'" for v in values)
@@ -53,6 +59,11 @@ def _sql_values(values: tuple[str, ...]) -> str:
 # scoring/eval, les supprimer avec l'offre vidait le jeu d'évaluation au fil
 # du temps. NULL = offre active. Revue par une collecte, elle redevient
 # active (upsert_job, refresh_job, mark_seen).
+#
+# interest_prob : P(intéressante) de scoring/preference.py, apprise sur les
+# verdicts et recalculée par `python -m scoring.preference_run --write`. NULL
+# hors offres actives, non jugées et dans une zone apprise. Dérivée des
+# verdicts : l'API ne la sert qu'au propriétaire.
 #
 # last_seen_at reste nullable : 16 lignes héritées de SQLite n'en ont pas
 # (insérées avant que upsert_job ne le renseigne, session 19), et les juger
@@ -82,6 +93,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     gaps_count integer,
     uncertain_count integer,
     archived_at timestamptz,
+    interest_prob real,
     UNIQUE (source, source_id)
 );
 
@@ -100,6 +112,49 @@ CREATE TABLE IF NOT EXISTS analyses (
 -- Bases créées avant l'archivage : CREATE TABLE IF NOT EXISTS ne touche pas
 -- une table existante, la colonne s'ajoute donc à part.
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interest_prob real;
+
+-- applications : la candidature à une offre (ADR-015), une ligne par offre,
+-- privée comme analyses. Écrite par apply/prepare.py sur le PC du candidat
+-- (dossier prêt) et par l'API (validation). Le HTML du CV et de la lettre
+-- est gardé pour les montrer au dashboard ; les PDF restent sur le PC
+-- (applications/<job_id>/), liés par files_hash. approved_hash est le
+-- files_hash validé : un dossier régénéré ensuite n'est plus validé.
+-- dedup_key (entreprise|intitulé normalisés) : jamais deux candidatures au
+-- même poste, toutes sources confondues.
+CREATE TABLE IF NOT EXISTS applications (
+    job_id integer PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+    status text NOT NULL CHECK (status IN ({_sql_values(APPLICATION_STATUSES)})),
+    dedup_key text NOT NULL,
+    channel text,
+    destination text,
+    ats text,
+    lang text,
+    files_hash text,
+    cv_html text,
+    letter_html text,
+    letter_text text,
+    notif_markdown text,
+    dossier jsonb,
+    prepared_at timestamptz,
+    approved_at timestamptz,
+    approved_via text CHECK (approved_via IN ({_sql_values(APPROVAL_CHANNELS)})),
+    approved_hash text,
+    submitted_at timestamptz,
+    proof jsonb,
+    response text NOT NULL DEFAULT 'aucune' CHECK (response IN ({_sql_values(RECRUITER_RESPONSES)})),
+    response_at timestamptz,
+    followup_at timestamptz,
+    answers jsonb NOT NULL DEFAULT '{{}}',
+    notes text,
+    trace jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK ((approved_at IS NULL) = (approved_via IS NULL)),
+    CHECK (status <> 'validee' OR approved_at IS NOT NULL),
+    CHECK (status <> 'envoyee' OR (proof IS NOT NULL AND submitted_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS applications_dedup_key ON applications (dedup_key);
 """
 
 
@@ -328,6 +383,22 @@ def set_scoring_summary(
         "WHERE id = %s",
         (score, geography_zone, sector, gaps_count, uncertain_count, job_id),
     )
+
+
+def set_interest_probs(conn: psycopg.Connection, probs: dict[int, float]) -> int:
+    """Replace every stored interest_prob by `probs`; returns how many offers
+    got one. An offer judged or archived since the batch read it gets none."""
+    ids, values = list(probs.keys()), list(probs.values())
+    conn.execute(
+        "UPDATE jobs SET interest_prob = NULL WHERE interest_prob IS NOT NULL "
+        "AND (NOT id = ANY(%s::integer[]) OR user_verdict IS NOT NULL OR archived_at IS NOT NULL)",
+        (ids,),
+    )
+    return conn.execute(
+        "UPDATE jobs SET interest_prob = v.prob FROM unnest(%s::integer[], %s::real[]) AS v(job_id, prob) "
+        "WHERE jobs.id = v.job_id AND user_verdict IS NULL AND archived_at IS NULL",
+        (ids, values),
+    ).rowcount
 
 
 def _jsonb(value: dict | list | None) -> Jsonb | None:

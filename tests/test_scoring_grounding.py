@@ -22,7 +22,9 @@ from scoring.agent import (
     _ground_matches,
     grounding_overlap,
 )
-from scoring.embeddings.parser import Chunk
+from scoring.embeddings.index import PROFILE_DIR
+from scoring.embeddings.parser import Chunk, parse_profile_dir
+from scoring.geography import ZONE_CONFIG
 
 SQL_CHUNK = Chunk(id="skills.md::sql", source_file="skills.md", text="SQL avancé chez ECA Assurances", tags=[])
 TONE_CHUNK = Chunk(id="geo.md::rhone", source_file="geography_rules.md", text="Lyon : pas de mobilité", tags=[])
@@ -32,8 +34,6 @@ GROUNDED = {"skill": "SQL", "matched_chunk_summary": "SQL avancé chez ECA Assur
 
 
 def fake_search(query: str, n_results: int = 3) -> list[tuple[Chunk, float]]:
-    if query.startswith("règle de ton"):
-        return [(TONE_CHUNK, 0.2)]
     if "SQL" in query:
         return [(SQL_CHUNK, 0.3)]
     if "comptabilité" in query:
@@ -54,6 +54,7 @@ def install_fakes(extraction: dict, final: dict) -> list[str]:
 
     agent.call_llm_json = fake_llm
     agent.search_profile_with_scores = fake_search
+    agent.get_profile_chunk = lambda chunk_id: TONE_CHUNK
     agent.get_noise_threshold = lambda: 0.67
     return prompts
 
@@ -129,7 +130,40 @@ def test_tone_rule_is_not_skill_evidence() -> None:
     assert result.trace.dropped_matches == ["comptabilité"]
 
 
+def test_every_zone_has_its_own_tone_rule() -> None:
+    """Session 26 : la règle de ton est lue par id. Chaque zone connue (hors
+    « inconnu ») doit pointer vers une règle du profil réel, et les zones
+    qui n'ont pas le même droit à la mobilité vers des règles distinctes."""
+    zones = {z for z in ZONE_CONFIG if z != "inconnu"}
+    assert set(agent.ZONE_TO_TONE_CHUNK) == zones, sorted(zones ^ set(agent.ZONE_TO_TONE_CHUNK))
+    rules = agent.ZONE_TO_TONE_CHUNK
+    assert rules["rhone_alpes"] == rules["autre_france"]
+    assert len({rules[z] for z in ("rhone_alpes", "suisse_romande", "suisse_autre", "uae_gcc")}) == 4
+    if PROFILE_DIR.is_dir():  # profil hors git : absent d'un clone neuf
+        ids = {c.id for c in parse_profile_dir(PROFILE_DIR)}
+        missing = set(rules.values()) - ids
+        assert not missing, missing
+
+
+def test_tone_rule_read_by_zone() -> None:
+    install_fakes(
+        extraction={"skills": [], "seniority": None, "role_focus": None, "sector": None},
+        final={"score": 50, "matches": [], "gaps": [], "reasoning_summary": "..."},
+    )
+    asked: list[str] = []
+    agent.get_profile_chunk = lambda chunk_id: asked.append(chunk_id) or TONE_CHUNK
+    result = agent.score_offer(1, "Poste", "Lausanne", "texte")
+    tone = [q for q in result.trace.rag_queries if q.step == "geography_tone"]
+    assert asked == ["geography_rules::rule_switzerland_mobility"], asked
+    assert len(tone) == 1 and tone[0].results[0]["id"] == TONE_CHUNK.id
+    asked.clear()
+    agent.score_offer(2, "Poste", "Remote", "texte")  # zone inconnue : aucune règle
+    assert asked == [], asked
+
+
 TESTS: list[Callable[[], None]] = [
+    test_every_zone_has_its_own_tone_rule,
+    test_tone_rule_read_by_zone,
     test_tone_rule_is_not_skill_evidence,
     test_grounding_overlap,
     test_ground_matches_checks_content_not_label,

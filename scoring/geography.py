@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 Zone = Literal["suisse_romande", "rhone_alpes", "uae_gcc", "suisse_autre", "autre_france", "inconnu"]
-MatchMethod = Literal["departement", "ville_connue", "canton_abbr", "aucun"]
+MatchMethod = Literal["departement", "ville_connue", "canton_abbr", "source_jobup", "aucun"]
 
 
 @dataclass
@@ -25,6 +25,21 @@ class GeographyVerdict:
     mobility_signal_allowed: bool
     matched_keyword: str | None
     match_method: MatchMethod
+
+
+# Règle de ton par zone, lue par son id (session 26). Avant, une recherche
+# sémantique sur une requête par zone : elle ne renvoyait jamais la règle
+# romande ni la règle UAE (en base, 285 analyses romandes et 200 UAE écrites
+# sous la règle Suisse alémanique, 22 romandes sous la règle Lyon). La zone
+# est déjà déterministe (ADR-001) : chercher sa règle par similarité ne
+# pouvait qu'ajouter de l'erreur. "inconnu" n'a pas de règle.
+ZONE_TO_TONE_CHUNK = {
+    "rhone_alpes": "geography_rules::rule_lyon_no_mobility",
+    "autre_france": "geography_rules::rule_lyon_no_mobility",
+    "suisse_romande": "geography_rules::rule_switzerland_mobility",
+    "suisse_autre": "geography_rules::rule_switzerland_other_mobility",
+    "uae_gcc": "geography_rules::rule_uae_middle_east",
+}
 
 
 # Départements de la région Auvergne-Rhône-Alpes (deux premiers chiffres du code postal).
@@ -62,6 +77,18 @@ SUISSE_ROMANDE_VILLES = [
     # "Les Geneveys-sur-Coffrane" (NE), vues en base.
     "vaudois", "vaudoise", "genevois", "genevoise", "geneveys", "neuchatelois",
     "neuchateloise", "valaisan", "valaisanne", "fribourgeois", "fribourgeoise",
+    # Session 25 : communes vues en base sur jobup et classées à tort
+    # autre_france (Meyrin, Carouge...). Les homonymes de communes françaises
+    # (Aubonne, Lavigny, Boussens, Saint-Blaise) n'y sont pas : une offre
+    # Hellowork du même nom passerait suisse. Le repli jobup les couvre.
+    "genf", "carouge", "meyrin", "thonex", "chene-bourg", "chene bourg",
+    "chene-bougeries", "plan-les-ouates", "plan les ouates", "lancy",
+    "grand-lancy", "petit-lancy", "le grand-saconnex", "grand-saconnex",
+    "les acacias", "acacias", "le lignon", "coppet", "vernier", "onex",
+    "prilly", "pully", "paudex", "ecublens", "epalinges", "crissier",
+    "bussigny", "echandens", "tolochenaz", "echallens", "yvonand", "payerne",
+    "bex", "chateau-d'oex", "chateau d'oex", "lausanne-ouest",
+    "fleurier", "boudry", "bevaix", "cernier", "le cret-du-locle", "les brenets",
 ]
 
 # Suffixe d'abréviation cantonale suisse tel qu'utilisé par jobup.ch (ex:
@@ -83,6 +110,16 @@ UAE_GCC_VILLES = [
     "koweit", "kuwait", "bahrain", "bahreïn", "bahrein", "oman", "muscat",
 ]
 
+# France hors Rhône-Alpes, nommée sans département ni « France » : sert à
+# ne pas basculer une offre jobup française (« Aix-en-Provence, Blagnac »,
+# vue en base) dans le repli jobup -> suisse_romande.
+FRANCE_VILLES = [
+    "paris", "marseille", "toulouse", "lille", "nantes", "bordeaux",
+    "strasbourg", "nice", "montpellier", "rennes", "aix-en-provence",
+    "aix en provence", "blagnac", "clermont-ferrand", "dijon", "besancon",
+    "mulhouse", "metz", "nancy", "tours", "orleans", "rouen", "sophia antipolis",
+]
+
 # Suisse hors Romandie : "suisse alemanique" et "deutschschweiz" servent à détecter
 # une mention explicite de la zone sans nom de ville précis (cf. cas particuliers).
 SUISSE_AUTRE_VILLES = [
@@ -101,14 +138,21 @@ FOREIGN_NON_TARGET_COUNTRIES = [
     # Noms anglais et zones larges tels que LinkedIn les écrit (session 19).
     "united states", "portugal", "ireland", "austria", "poland", "india",
     "europe", "emea",
+    # Villes étrangères vues dans des offres jobup multi-sites (session 25).
+    "new york", "san francisco", "chicago", "seattle", "boston", "london",
+    "londres", "singapore", "singapour", "hong kong",
 ]
 
+# priority_rank n'ordonne que la file du batch (orchestrator/run.py) : il
+# n'entre plus dans le score (session 25, la zone y est neutre). Légère
+# préférence pour la Suisse, puis Lyon ; les UAE ne sont plus collectées
+# mais restent classées, si la collecte reprend un jour.
 ZONE_CONFIG: dict[Zone, dict] = {
     "suisse_romande": {"priority_rank": 1, "mobility_signal_allowed": True},
     "rhone_alpes": {"priority_rank": 2, "mobility_signal_allowed": False},
-    "uae_gcc": {"priority_rank": 3, "mobility_signal_allowed": True},
-    "suisse_autre": {"priority_rank": 4, "mobility_signal_allowed": True},
-    "autre_france": {"priority_rank": None, "mobility_signal_allowed": False},
+    "suisse_autre": {"priority_rank": 3, "mobility_signal_allowed": True},
+    "autre_france": {"priority_rank": 4, "mobility_signal_allowed": False},
+    "uae_gcc": {"priority_rank": 5, "mobility_signal_allowed": True},
     "inconnu": {"priority_rank": None, "mobility_signal_allowed": False},
 }
 
@@ -164,13 +208,18 @@ def _make_verdict(zone: Zone, matched_keyword: str | None, match_method: MatchMe
     )
 
 
-def check_geography_rules(offer_location: str) -> GeographyVerdict:
+def check_geography_rules(offer_location: str, source: str | None = None) -> GeographyVerdict:
     """Classify a raw job-offer location string into a geography zone.
 
     Matching order (most specific first, per spec "Ordre de priorité dans le
     matching"): city-name keywords first (ville_connue), then département /
     postal code, so an explicit city name always wins over a broader region
     code that might also appear in the same string.
+
+    `source` (session 25) : jobup.ch n'est interrogé que sur Genève, Vaud et
+    Neuchâtel (scraper/jobup.py), donc une offre jobup sans aucun signal
+    étranger ni français est romande, même si sa commune n'est dans aucune
+    liste. Sans source, comportement inchangé.
     """
     text = offer_location or ""
     normalized = _normalize(text)
@@ -181,6 +230,7 @@ def check_geography_rules(offer_location: str) -> GeographyVerdict:
         ("suisse_autre", SUISSE_AUTRE_VILLES),
         ("uae_gcc", UAE_GCC_VILLES),
         ("rhone_alpes", RHONE_ALPES_VILLES),
+        ("autre_france", FRANCE_VILLES),
     ):
         keyword = _find_first_keyword(normalized, villes)
         if keyword:
@@ -203,6 +253,16 @@ def check_geography_rules(offer_location: str) -> GeographyVerdict:
     dept_code = _find_departement_code(text)
     if dept_code and dept_code in RHONE_ALPES_DEPARTEMENTS:
         return _make_verdict("rhone_alpes", dept_code, "departement")
+
+    # 3 bis. Offre jobup sans ville connue ni département : romande, sauf
+    #    signal français ou étranger explicite.
+    if source == "jobup":
+        if re.search(r"\bfrance\b", normalized):
+            return _make_verdict("autre_france", None, "aucun")
+        foreign_keyword = _find_first_keyword(normalized, FOREIGN_NON_TARGET_COUNTRIES)
+        if foreign_keyword:
+            return _make_verdict("inconnu", foreign_keyword, "aucun")
+        return _make_verdict("suisse_romande", None, "source_jobup")
 
     # 4. "Suisse" seul, sans ville précisée : ne jamais présumer romande.
     if re.search(r"\bsuisse\b|\bswitzerland\b", normalized) and dept_code is None:

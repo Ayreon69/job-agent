@@ -5,7 +5,7 @@ usually produced by hand in conversation.
 Decision loop:
   1. Consume the geography zone already computed by check_geography_rules
      (via ScoringResult.geography_zone) — never recompute it.
-  2. search_profile on the zone's tone-rule query (same ZONE_TO_QUERY mapping
+  2. fetch_tone_chunk: the zone's tone rule, read by id (same ZONE_TO_TONE_CHUNK mapping
      as the scoring agent) to fetch the exact tone chunk to write under
      (rule_lyon_no_mobility, rule_switzerland_mobility, rule_uae_middle_east,
      or rule_switzerland_other_mobility).
@@ -53,8 +53,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from scoring.agent import ZONE_TO_QUERY, ScoringResult, _validate_items
-from scoring.embeddings.index import search_profile_with_scores
+from scoring.agent import ScoringResult, _validate_items, fetch_tone_chunk
 from scoring.llm import call_llm
 
 logger = logging.getLogger(__name__)
@@ -124,25 +123,17 @@ def _build_structured_analysis(result: ScoringResult) -> StructuredAnalysis:
 
 
 def _fetch_tone_chunk(trace: GenerationTrace, zone: str) -> str | None:
-    """search_profile on the zone's tone query — same mapping the scoring
-    agent already used in session 3, so the same tone chunk is retrieved
-    consistently between scoring and generation for a given zone.
+    """The zone's tone rule, read by id — the same fetch_tone_chunk the
+    scoring agent uses, so both steps always see the same rule (session 26:
+    the former similarity search never returned the romande or UAE rule).
     """
-    query = ZONE_TO_QUERY.get(zone)
-    if query is None:
+    chunk = fetch_tone_chunk(zone)
+    if chunk is None:
         trace.log(f"zone={zone!r} n'a pas de règle de ton associée (zone inconnue) — aucun chunk récupéré")
         return None
-
-    results = search_profile_with_scores(query, n_results=1)
-    if not results:
-        trace.log(f"aucune règle de ton trouvée pour zone={zone!r}")
-        return None
-
-    chunk, distance = results[0]
-    trace.tone_rag_query = query
-    trace.tone_rag_distance = round(distance, 4)
+    trace.tone_rag_query = f"id:{chunk.id}"
     trace.tone_chunk_used = chunk.id
-    trace.log(f"règle de ton récupérée: {chunk.id} (distance={distance:.4f}) pour zone={zone!r}")
+    trace.log(f"règle de ton lue par id: {chunk.id} pour zone={zone!r}")
     return chunk.text
 
 
@@ -238,7 +229,7 @@ def generate_analysis(result: ScoringResult, offer_title: str, offer_description
     user_prompt_parts = [
         f"OFFRE: {offer_title}",
         f"Score de matching: {result.score}/100",
-        f"Zone géographique: {result.geography_zone} (priority_rank={result.geography_priority_rank})",
+        f"Zone géographique: {result.geography_zone}",
         "",
         "Règle de ton géographique à respecter strictement:",
         tone_text or "(aucune règle de ton spécifique trouvée — reste neutre et factuel, sans mention de mobilité)",

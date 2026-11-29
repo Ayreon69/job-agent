@@ -1,0 +1,44 @@
+/* Mise en page des CV 2026 du candidat : une colonne, bandeau sombre, titres
+   sarcelle soulignés. Texte réel et sélectionnable (lisible par un ATS). */
+@page { size: A4; margin: 12mm 13mm 12mm 13mm; }
+* { box-sizing: border-box; }
+body { font-family: Calibri, "Segoe UI", Carlito, Arial, sans-serif; font-size: 9.6pt; line-height: 1.38;
+       color: #1f2328; margin: 0; }
+.band { background: #1b1d2e; color: #fff; padding: 9pt 16pt 8pt; }
+.band h1 { font-family: Georgia, "Times New Roman", serif; font-size: 23pt; letter-spacing: .5pt; margin: 0;
+           text-transform: uppercase; }
+.band .headline { color: #63c2bd; font-size: 11pt; margin-top: 1pt; }
+.contact { text-align: center; margin: 6pt 0 2pt; line-height: 1.5; }
+.contact .links { color: #1d7c78; }
+.contact .note { color: #555; font-style: italic; }
+h2 { font-family: Georgia, "Times New Roman", serif; color: #1d7c78; font-size: 12pt; text-transform: uppercase;
+     margin: 9pt 0 4pt; padding-bottom: 2pt; border-bottom: 1.3pt solid #1d7c78; break-after: avoid; }
+p { margin: 0 0 3pt; text-align: justify; }
+/* Puces en ligne (retrait suspendu), jamais en position absolue : Chromium
+   peint les éléments positionnés en dernier, et le texte extrait du PDF (ce
+   que lit un ATS) mettrait alors toutes les listes en fin de document. */
+.keys { background: #e8f3f2; columns: 2; column-gap: 18pt; padding: 4pt 10pt; margin: 0; list-style: none; }
+.keys li { font-weight: bold; }
+ul.bullets { margin: 1pt 0 4pt; padding: 0; list-style: none; }
+ul.bullets li, .keys li, .certs li { padding-left: 11pt; text-indent: -11pt; margin-bottom: 2pt; break-inside: avoid; }
+ul.bullets li::before, .keys li::before, .certs li::before { content: "▸"; color: #1d7c78; display: inline-block;
+                                                            width: 11pt; text-indent: 0; font-size: 8pt; }
+.job { display: flex; justify-content: space-between; align-items: baseline; margin-top: 5pt; break-after: avoid; }
+.job .org { font-family: Georgia, "Times New Roman", serif; font-weight: bold; font-size: 10.8pt; }
+.job .dates { font-style: italic; color: #555; }
+.role { color: #1d7c78; font-weight: bold; font-style: italic; margin-bottom: 1pt; }
+.muted { color: #555; font-style: italic; }
+table.skills { width: 100%; border-collapse: collapse; }
+table.skills td { padding: 2.5pt 6pt; vertical-align: top; }
+table.skills tr:nth-child(odd) td { background: #f2f6f6; }
+table.skills td.cat { font-weight: bold; width: 30%; }
+.certs { margin: 0; padding: 0; list-style: none; display: flex; gap: 22pt; }
+.foot { text-align: center; margin-top: 6pt; }
+
+/* Lettre */
+.letter { font-size: 10.5pt; line-height: 1.5; }
+.letter .meta { margin: 14pt 0 12pt; display: flex; justify-content: space-between; }
+.letter .to { font-weight: bold; }
+.letter .subject { font-weight: bold; margin: 10pt 0 10pt; }
+.letter p { margin: 0 0 8pt; }
+.letter .sign { margin-top: 14pt; }

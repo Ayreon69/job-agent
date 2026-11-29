@@ -51,10 +51,13 @@ DETAIL_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
 VIEW_URL = "https://www.linkedin.com/jobs/view/{job_id}/"
 PAGE_SIZE = 10
 
-# Suisse romande (priority 1) and UAE (priority 3, not covered by any other
-# source until now). Rhône-Alpes stays Hellowork's job; "Lyon" can be added
-# with --linkedin-location, at the cost of many offers Hellowork already has.
-DEFAULT_LOCATIONS = ["Genève", "Vaud", "Dubai", "Abu Dhabi"]
+# Suisse romande only. Rhône-Alpes stays Hellowork's job; "Lyon" can be
+# added with --linkedin-location, at the cost of many offers Hellowork
+# already has. UAE collection is paused (session 25, no longer a target),
+# not removed: stored UAE offers stay in the database, and
+# `--linkedin-location Dubai --linkedin-location "Abu Dhabi"` resumes it.
+UAE_LOCATIONS = ["Dubai", "Abu Dhabi"]
+DEFAULT_LOCATIONS = ["Genève", "Vaud"]
 
 # "AI engineer" rather than jobup's "intelligence artificielle": LinkedIn
 # search is English-first, and this query returned 20/20 relevant titles

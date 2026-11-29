@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from db_fixture import temp_database
 from storage import db
+from storage.applications import save_prepared
 from storage.db import Job, archive_jobs, connect, save_analysis, upsert_job
 
 TOKEN = "jeton-de-test"
@@ -69,6 +70,17 @@ def main() -> None:
             failures += check("GET /owner sans jeton", client.get("/owner").json(), {"owner": False})
             failures += check("GET /owner avec le jeton", client.get("/owner", headers=OWNER).json(), {"owner": True})
 
+            with connect(dsn) as conn:
+                conn.execute("UPDATE jobs SET interest_prob = 0.75 WHERE id = %s", (job_id,))
+            bad_token = {"Authorization": "Bearer mauvais"}
+            failures += check("interest_prob : masquée au visiteur, liste et détail, même avec un mauvais jeton",
+                              (client.get("/offers").json()[0]["interest_prob"],
+                               client.get(f"/offers/{job_id}").json()["interest_prob"],
+                               client.get("/offers", headers=bad_token).json()[0]["interest_prob"]), (None, None, None))
+            failures += check("interest_prob : servie au propriétaire, liste et détail",
+                              (client.get("/offers", headers=OWNER).json()[0]["interest_prob"],
+                               client.get(f"/offers/{job_id}", headers=OWNER).json()["interest_prob"]), (0.75, 0.75))
+
             verdict = {"verdict": "interessante"}
             failures += check("verdict sans jeton : 401", client.post(f"/offers/{job_id}/verdict", json=verdict).status_code, 401)
             failures += check("verdict avec le jeton : 200", client.post(f"/offers/{job_id}/verdict", json=verdict, headers=OWNER).status_code, 200)
@@ -105,6 +117,74 @@ def main() -> None:
             failures += check("pool : une seule connexion ouverte pour toutes les requêtes",
                               db._pool.get_stats().get("connections_num"), 1)
 
+            # Candidatures (ADR-015): personal, owner only; validation bound
+            # to the files shown.
+            with connect(dsn) as conn:
+                save_prepared(conn, job_id, key="acme|data scientist", channel="jobup", destination=None, ats=None,
+                              lang="fr", files_hash="h1", cv_html="<p>CV</p><script>alert(1)</script>",
+                              letter_html="<p>Lettre</p>", letter_text="Lettre", notif_markdown="# Notif",
+                              dossier={}, model="sonnet")
+            failures += check("candidatures sans jeton : 401 (liste, détail, CV, validation)",
+                              [client.get("/applications").status_code,
+                               client.get(f"/applications/{job_id}").status_code,
+                               client.get(f"/applications/{job_id}/cv.html").status_code,
+                               client.post(f"/applications/{job_id}/approve", json={"files_hash": "h1"}).status_code],
+                              [401, 401, 401, 401])
+            apps_list = client.get("/applications", headers=OWNER)
+            failures += check("liste des candidatures : statut, canal, jamais en cache",
+                              (apps_list.json()[0]["status"], apps_list.json()[0]["channel"],
+                               apps_list.headers.get("cache-control")), ("en_attente", "jobup", "private, no-store"))
+            detail = client.get(f"/applications/{job_id}", headers=OWNER).json()
+            failures += check("détail : notif, lettre, trace", (detail["notif_markdown"], detail["letter_text"],
+                              [e["event"] for e in detail["trace"]]), ("# Notif", "Lettre", ["dossier_prepare"]))
+            cv = client.get(f"/applications/{job_id}/cv.html", headers=OWNER)
+            failures += check("CV servi en HTML, CSP sans script", (cv.text.startswith("<p>CV</p>"),
+                              "default-src 'none'" in cv.headers.get("content-security-policy", ""),
+                              "script-src" in cv.headers.get("content-security-policy", "")), (True, True, False))
+            failures += check("document inconnu ou offre sans candidature : 404",
+                              (client.get(f"/applications/{job_id}/passeport.html", headers=OWNER).status_code,
+                               client.get("/applications/999999", headers=OWNER).status_code), (404, 404))
+            failures += check("valider un dossier qui a changé : 409",
+                              client.post(f"/applications/{job_id}/approve", json={"files_hash": "ancien"},
+                                          headers=OWNER).status_code, 409)
+            approved = client.post(f"/applications/{job_id}/approve", json={"files_hash": "h1"}, headers=OWNER)
+            failures += check("Postuler : validee via le dashboard",
+                              (approved.status_code, approved.json()["status"], approved.json()["approved_via"]),
+                              (200, "validee", "dashboard"))
+            failures += check("valider deux fois : 409",
+                              client.post(f"/applications/{job_id}/approve", json={"files_hash": "h1"},
+                                          headers=OWNER).status_code, 409)
+            ignored = client.post(f"/applications/{job_id}/ignore", headers=OWNER)
+            failures += check("Ignorer retire la validation",
+                              (ignored.json()["status"], ignored.json()["approved_at"]), ("ignoree", None))
+            # « Marquer comme envoyée »: the owner applied themself.
+            with connect(dsn) as conn:
+                save_prepared(conn, job_id, key="acme|data scientist", channel="jobup", destination=None, ats=None,
+                              lang="fr", files_hash="h2", cv_html="<p>CV</p>", letter_html="<p>Lettre</p>",
+                              letter_text="Lettre", notif_markdown="# Notif", dossier={}, model="sonnet")
+            proof = {"proof_note": "Mail de confirmation du recruteur"}
+            failures += check("envoi manuel : 401 sans jeton, 409 avant validation",
+                              (client.post(f"/applications/{job_id}/sent", json=proof).status_code,
+                               client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER).status_code),
+                              (401, 409))
+            client.post(f"/applications/{job_id}/approve", json={"files_hash": "h2"}, headers=OWNER)
+            failures += check("envoi manuel : preuve trop courte ou date future → 422",
+                              (client.post(f"/applications/{job_id}/sent", json={"proof_note": "ok"}, headers=OWNER).status_code,
+                               client.post(f"/applications/{job_id}/sent", json={**proof, "submitted_on": "2999-01-01"},
+                                           headers=OWNER).status_code), (422, 422))
+            sent = client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER)
+            failures += check("Marquer comme envoyée : envoyee, date d'envoi",
+                              (sent.status_code, sent.json()["status"], sent.json()["submitted_at"] is not None),
+                              (200, "envoyee", True))
+            failures += check("détail : preuve déclarée",
+                              client.get(f"/applications/{job_id}", headers=OWNER).json()["proof"]["declaration"],
+                              "Mail de confirmation du recruteur")
+            failures += check("envoyée : ni second envoi ni Ignorer (409)",
+                              (client.post(f"/applications/{job_id}/sent", json=proof, headers=OWNER).status_code,
+                               client.post(f"/applications/{job_id}/ignore", headers=OWNER).status_code), (409, 409))
+            failures += check("candidature absente de la liste publique des offres",
+                              "status_candidature" in client.get("/offers").json()[0], False)
+
             with connect(dsn) as conn:
                 archive_jobs(conn, [job_id])
             failures += check("offre archivée : absente de la liste, détail toujours servi",
@@ -116,7 +196,7 @@ def main() -> None:
 
     failures += check("pool fermé à l'arrêt de l'application", db._pool, None)
 
-    total = 24
+    total = 41
     print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)

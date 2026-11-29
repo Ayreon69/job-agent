@@ -73,11 +73,11 @@ def sample_judged(n_per_class: int, seed: int, exclude: set[int]) -> list[int]:
 def load(ids: list[int]) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, title, location, description, score, user_verdict FROM jobs WHERE id = ANY(%s) ORDER BY id",
+            "SELECT id, title, location, description, score, user_verdict, source FROM jobs WHERE id = ANY(%s) ORDER BY id",
             (ids,),
         ).fetchall()
     return [
-        {"id": r[0], "title": r[1], "location": r[2], "description": r[3], "old_score": r[4], "verdict": r[5]}
+        {"id": r[0], "title": r[1], "location": r[2], "description": r[3], "old_score": r[4], "verdict": r[5], "source": r[6]}
         for r in rows
     ]
 
@@ -91,7 +91,9 @@ def replay(offers: list[dict], out: Path, delay_seconds: float) -> list[dict]:
             if i > 0 and delay_seconds > 0:
                 time.sleep(delay_seconds)
             try:
-                result = score_offer(offer["id"], offer["title"], offer["location"] or "", offer["description"] or "")
+                result = score_offer(
+                    offer["id"], offer["title"], offer["location"] or "", offer["description"] or "", offer["source"]
+                )
             except Exception as exc:
                 logger.error("[offer %s] rejeu échoué: %r", offer["id"], exc)
                 continue

@@ -36,8 +36,9 @@ import logging
 import re
 from dataclasses import dataclass, field
 
-from scoring.embeddings.index import get_noise_threshold, search_profile_with_scores
-from scoring.geography import GeographyVerdict, check_geography_rules
+from scoring.embeddings.parser import Chunk
+from scoring.embeddings.index import get_noise_threshold, get_profile_chunk, search_profile_with_scores
+from scoring.geography import ZONE_TO_TONE_CHUNK, GeographyVerdict, check_geography_rules
 from scoring.llm import call_llm_json
 
 logger = logging.getLogger(__name__)
@@ -53,13 +54,21 @@ logger = logging.getLogger(__name__)
 # scoring.embeddings.build lancé à côté d'un process API long-vécu) doit se
 # refléter au prochain scoring sans redémarrage.
 
-ZONE_TO_QUERY = {
-    "rhone_alpes": "règle de ton pour une offre en Rhône-Alpes ou en France, mobilité",
-    "autre_france": "règle de ton pour une offre en France hors Rhône-Alpes, mobilité",
-    "suisse_romande": "règle de ton pour une offre en Suisse romande, mobilité conjoint",
-    "uae_gcc": "règle de ton pour une offre aux Émirats Arabes Unis ou dans le Golfe, mobilité",
-    "suisse_autre": "règle de ton pour une offre en Suisse alémanique ou italienne, mobilité",
-}
+# Règle de ton par zone, lue par son id (session 26). La table
+# ZONE_TO_TONE_CHUNK vit dans scoring/geography.py depuis la session 27, pour
+# que apply/ la lise sans charger ChromaDB ; importée plus haut.
+
+
+def fetch_tone_chunk(zone: str) -> Chunk | None:
+    """The zone's tone rule, or None for "inconnu". A zone mapped to a chunk
+    the index doesn't have is a broken profile: raise, never guess."""
+    chunk_id = ZONE_TO_TONE_CHUNK.get(zone)
+    if chunk_id is None:
+        return None
+    chunk = get_profile_chunk(chunk_id)
+    if chunk is None:
+        raise RuntimeError(f"Règle de ton {chunk_id!r} absente de l'index (zone={zone!r}) : reconstruire l'index ?")
+    return chunk
 
 
 @dataclass
@@ -141,26 +150,15 @@ def _validate_items(items: list, required_keys: set[str]) -> list[dict]:
 GEOGRAPHY_RULES_SOURCE = "geography_rules.md"
 
 
-def _fetch_geography_tone_chunks(trace: DecisionTrace, zone: str, noise_threshold: float) -> list[str]:
-    query = ZONE_TO_QUERY.get(zone)
-    if query is None:
+def _fetch_geography_tone_chunks(trace: DecisionTrace, zone: str) -> list[str]:
+    chunk = fetch_tone_chunk(zone)
+    if chunk is None:
         # zone == "inconnu": no tone rule applies, nothing to fetch.
         return []
-
-    results = search_profile_with_scores(query, n_results=3)
-    best_distance = min((dist for _c, dist in results), default=1.0)
-    conclusion = (
-        f"best_distance={best_distance:.4f}, "
-        f"{'ok' if best_distance <= noise_threshold else 'au-dessus du seuil de bruit'} "
-        f"(seuil={noise_threshold:.4f})"
-    )
-    trace.log_rag("geography_tone", query, 3, results, conclusion)
-
-    if best_distance > noise_threshold:
-        trace.flag_uncertain("ton_geographique")
-        return []
-
-    return [chunk.text for chunk, _dist in results]
+    # Kept under the "geography_tone" step so trace readers (replay.py) keep
+    # telling it apart from requirement searches. Distance 0: read by id.
+    trace.log_rag("geography_tone", f"id:{chunk.id}", 1, [(chunk, 0.0)], "lu par id selon la zone, sans recherche")
+    return [chunk.text]
 
 
 MAX_SKILLS = 10
@@ -363,7 +361,9 @@ def _search_requirement(trace: DecisionTrace, label: str, atoms: list[str], nois
     return matched_chunks, False
 
 
-def score_offer(offer_id: int, title: str, location: str, description: str) -> ScoringResult:
+def score_offer(
+    offer_id: int, title: str, location: str, description: str, source: str | None = None
+) -> ScoringResult:
     trace = DecisionTrace(offer_id=offer_id)
 
     # 0. Seuil de bruit lu une fois par offre (pas au niveau module — voir
@@ -374,7 +374,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
     logger.info("[offer %s] seuil de bruit utilisé: %.4f", offer_id, noise_threshold)
 
     # 1. Géographie en premier, avant tout appel RAG.
-    geo_verdict = check_geography_rules(location)
+    geo_verdict = check_geography_rules(location, source)
     trace.geography_verdict = geo_verdict
     logger.info("[offer %s] geography verdict: %s", offer_id, geo_verdict)
 
@@ -383,7 +383,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         trace.flag_uncertain("géographie")
 
     # 3. Chunks de ton géographique, via le nom de zone, pas le texte brut de l'offre.
-    tone_chunks = _fetch_geography_tone_chunks(trace, geo_verdict.zone, noise_threshold)
+    tone_chunks = _fetch_geography_tone_chunks(trace, geo_verdict.zone)
 
     # 4. Extraction des exigences clés de l'offre.
     requirements = _extract_requirements(title, description or "")
@@ -418,6 +418,14 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         "Un match n'est possible QUE pour une compétence listée ci-dessous avec des chunks "
         "profil ; matched_chunk_summary reprend ce que disent ces chunks, avec leurs mots, "
         "rien d'autre. Sans chunk profil, pas de match. "
+        "La localisation ne change pas le score : le candidat vise la Suisse et Rhône-Alpes "
+        "sans préférence notable, et la zone ne sert qu'aux règles de ton. Ne pénalise ni ne "
+        "favorise une offre pour sa zone ou une règle de ton. "
+        "Quand le profil couvre le cœur d'une compétence mais pas un détail précis de "
+        "l'exigence, sépare les deux : un match pour la partie couverte, un gap pour le "
+        "seul détail manquant, nommé précisément (ex: gap « refonte d'un modèle de données "
+        "existant », pas gap « Power BI »). La note d'un gap ne doit jamais contredire les "
+        "chunks : n'écris pas « aucun match » pour une compétence que les chunks documentent. "
         "Réponds en JSON strict avec les clés: score (entier 0-100), matches (liste "
         "d'objets avec EXACTEMENT les clés \"skill\" et \"matched_chunk_summary\", chaînes de "
         "caractères non vides), gaps (liste d'objets avec EXACTEMENT les clés \"skill\" et "
@@ -427,7 +435,7 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
 
     context_parts = [
         f"OFFRE: {title}\nLocalisation brute: {location}\n",
-        f"Verdict géographique: zone={geo_verdict.zone}, priority_rank={geo_verdict.priority_rank}, "
+        f"Verdict géographique: zone={geo_verdict.zone}, "
         f"mobility_signal_allowed={geo_verdict.mobility_signal_allowed}\n",
     ]
     if tone_chunks:
@@ -441,9 +449,12 @@ def score_offer(offer_id: int, title: str, location: str, description: str) -> S
         if requirement_uncertain[skill]:
             if chunks:
                 context_parts.append(
-                    f"Compétence '{skill}' — AU MOINS UN élément constitutif n'a AUCUN match "
-                    "fiable dans le profil, malgré un match partiel sur d'autres éléments "
-                    "(gap potentiel, un maillon faible suffit — ne pas considérer comme acquis) :\n"
+                    f"Compétence '{skill}' — le profil couvre une partie de cette exigence "
+                    "(extraits ci-dessous), mais AU MOINS UN élément précis n'a AUCUN match "
+                    "fiable. Ne classe PAS toute la compétence en gap : ce que les extraits "
+                    "couvrent va dans matches ; seul l'élément précis non couvert va dans gaps, "
+                    "nommé explicitement (jamais le libellé entier de la compétence). Ne pas "
+                    "considérer l'élément manquant comme acquis :\n"
                     + "\n---\n".join(chunks)
                 )
             else:

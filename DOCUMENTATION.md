@@ -33,9 +33,10 @@ Agent de recherche d'emploi automatisé, avec un double objectif assumé dès le
 départ (voir `CLAUDE.md`) :
 
 1. **Outil fonctionnel** : scraper des offres réelles, les scorer par rapport à
-   un profil candidat, générer une analyse de candidature honnête, sans jamais
-   soumettre quoi que ce soit automatiquement — la validation humaine reste
-   obligatoire avant toute action externe.
+   un profil candidat, générer une analyse de candidature honnête, puis
+   préparer la candidature (CV et lettre ciblés). Rien ne part vers un
+   système externe sans un geste humain explicite et tracé sur l'offre
+   (ADR-015).
 2. **Vecteur d'apprentissage** : chaque brique (RAG, agents LLM, orchestration,
    API, Docker, CI/CD) est un objectif pédagogique en soi, pas seulement un
    moyen. C'est pourquoi le projet évite délibérément les frameworks lourds
@@ -43,8 +44,9 @@ départ (voir `CLAUDE.md`) :
    indexation vectorielle plutôt qu'un simple prompt full-context.
 
 Le profil ciblé est celui de l'utilisateur : Data Analyst/Scientist 3,5+ ans
-d'expérience, cherchant en priorité la Suisse romande, puis les Émirats
-Arabes Unis/Moyen-Orient, puis Lyon en repli pragmatique (voir §6).
+d'expérience, cherchant en Suisse romande et à Lyon, avec une légère
+préférence pour la Suisse (voir §6). Les Émirats ne sont plus une cible
+depuis la session 25.
 
 ## 2. Vue d'ensemble de l'architecture
 
@@ -59,7 +61,7 @@ flowchart TD
     subgraph Sources["Sources d'offres"]
         HW["Hellowork.com<br/>(France / Rhône-Alpes)"]
         JU["jobup.ch<br/>(Suisse romande)"]
-        LI["LinkedIn, sans compte<br/>(Suisse romande, Émirats)"]
+        LI["LinkedIn, sans compte<br/>(Suisse romande ; Émirats en pause)"]
     end
 
     HW -->|scraper/hellowork.py| SCR
@@ -194,7 +196,8 @@ Pour une offre donnée, du scraping à l'analyse finale :
 ### 5.1 `storage/db.py` — schéma Postgres
 
 Base Postgres hébergée chez Neon (tier gratuit, région Francfort) depuis la
-session 20, chaîne de connexion dans `DATABASE_URL`. Deux tables :
+session 20, chaîne de connexion dans `DATABASE_URL`. Trois tables (la
+troisième, `applications`, est décrite plus bas) :
 
 ```sql
 CREATE TABLE jobs (
@@ -233,6 +236,45 @@ archivée, pas supprimée. Elle sort de `GET /offers` et de la file du batch
 mais garde sa ligne, son score, son verdict et son analyse ; revue par une
 collecte, elle redevient active (`upsert_job`, `refresh_job`, `mark_seen`
 remettent `archived_at` à `NULL`).
+**`applications`** (session 28, ADR-015) : la candidature à une offre, une
+ligne par offre, privée comme `analyses`. `apply/prepare.py` l'écrit depuis
+le PC du candidat (dossier prêt ou échec), l'API la fait passer à `validee`
+ou `ignoree`. Elle garde le HTML du CV et de la lettre pour le dashboard ;
+les PDF restent sur le PC (`applications/<job_id>/`), liés par `files_hash`
+(sha256 des deux PDF). Colonnes principales :
+
+| Colonne | Rôle |
+|---|---|
+| `status` | Statut de candidature : `brouillon`, `en_attente`, `validee`, `envoyee`, `a_completer`, `erreur`, `ignoree` |
+| `dedup_key` | Entreprise et intitulé normalisés : jamais deux candidatures au même poste, toutes sources confondues. Une entreprise inconnue ou anonyme ne prouve pas un doublon. |
+| `channel`, `destination`, `ats`, `lang` | Où la candidature irait (`offer_page.py`) et sa langue |
+| `files_hash`, `approved_hash` | Empreinte du dossier courant, et celle que le geste humain a validée |
+| `approved_at`, `approved_via` | Le geste humain (`dashboard`, `telegram`, `opt_out`), les deux ensemble ou aucun |
+| `submitted_at`, `proof` | L'envoi et sa preuve (phase 4) |
+| `response`, `response_at`, `followup_at` | Réponse du recruteur et relance (phase 5) |
+| `trace` | Chaque transition ajoutée en fin de liste, pour relire ce qui a été fait au nom du candidat |
+
+Les contraintes SQL tiennent les invariants : pas de `validee` sans
+`approved_at`, pas d'`envoyee` sans preuve ni date d'envoi. Toutes les
+transitions passent par `storage/applications.py` :
+
+```
+(aucune) ──prepare──▶ en_attente ──approve──▶ validee ──(phase 4)──▶ envoyee
+              └─échec─▶ erreur                    └──mark_sent──▶ envoyee
+en_attente / validee / a_completer / erreur ──ignore──▶ ignoree
+validee / a_completer ──mark_sent──▶ envoyee   (envoi fait par le candidat)
+```
+
+- `approve` n'accepte que le `files_hash` du dossier affiché : un dossier
+  régénéré entre-temps n'est pas validé par un clic sur l'ancien (409).
+- Toute régénération retire la validation (retour à `en_attente`, tracé
+  `validation_annulee`).
+- Une candidature `envoyee` n'est jamais réécrite.
+- `mark_sent` : le candidat a envoyé lui-même le dossier validé. La preuve
+  est sa déclaration (`{"mode": "manuel", "declaration", "files_hash"}` :
+  mail de confirmation, référence…), la date est celle du jour à Paris ou
+  un jour passé, jamais avant la préparation du dossier.
+
 L'orchestrateur écrit le statut final et l'analyse **dans la même
 transaction** (`save_analysis`) : une offre au statut `analyse` a toujours
 son analyse en base.
@@ -423,10 +465,12 @@ distinguer fiablement Suisse romande et Suisse alémanique (une requête
 piège "Zurich, environnement suisse-allemand" faisait remonter la règle
 romande en premier). Le matching se fait par mots-clés de ville connue en
 priorité, puis code département (Rhône-Alpes uniquement), puis abréviation
-cantonale suisse (`VD`/`NE`/`GE`/`FR`/`VS`) en repli. Retourne un
+cantonale suisse (`VD`/`NE`/`GE`/`FR`/`VS`) en repli, et enfin la source :
+une offre jobup sans signal français ou étranger est romande (session 25).
+Retourne un
 `GeographyVerdict` (zone, rang de priorité, autorisation du signal de
 mobilité, méthode de match utilisée) — voir `check_geography_rules_spec.md`
-pour la spec formelle et `tests/test_geography.py` pour les 17 cas testés.
+pour la spec formelle et `tests/test_geography.py` pour les 51 cas testés.
 
 **`scoring/llm.py`** — client Mistral minimal, deux fonctions
 (`call_llm`/`call_llm_json`). Gère un contournement d'un bug d'empaquetage
@@ -446,8 +490,9 @@ d'attente échouaient toutes (19 offres en `echec` dans le batch du 10/11).
 2. Appelle `check_geography_rules` — zone géographique déterminée avant
    tout appel RAG.
 3. Si zone `inconnu` : `flag_uncertain("géographie")` sans bloquer la suite.
-4. Recherche le chunk de règle de ton via le **nom de la zone**, jamais le
-   texte brut de localisation de l'offre.
+4. Lit la règle de ton de la zone **par son id** (`ZONE_TO_TONE_CHUNK`,
+   session 26), sans recherche sémantique ; aucune pour `inconnu`. Une
+   règle absente de l'index lève une erreur au lieu d'en deviner une autre.
 5. Demande au LLM d'extraire les exigences clés de l'offre (max 10, chacune
    avec un libellé composite d'affichage **et** ses éléments atomiques —
    voir encadré ci-dessous), et le **secteur d'activité** de l'offre/entreprise
@@ -594,9 +639,9 @@ d'entretien probables**, **Angle de candidature**.
 Points clés :
 - Ne recalcule **jamais** la géographie — consomme `result.geography_zone`
   tel quel.
-- Récupère le chunk de règle de ton via le même `ZONE_TO_QUERY` que le
-  scoring, pour que scoring et génération s'accordent sur la même règle
-  pour une même zone.
+- Lit la règle de ton par la même `fetch_tone_chunk` que le scoring, pour
+  que scoring et génération s'accordent sur la même règle pour une même
+  zone.
 - `web_search(company_name)` : **stub désactivé**, décision assumée pour ne
   jamais fabriquer de contexte entreprise non vérifié (règle d'honnêteté du
   CLAUDE.md). Appelé et tracé quand l'offre est jugée trop courte/générique
@@ -605,11 +650,13 @@ Points clés :
   constatée absente) d'un **flag incertain** (aucun match RAG fiable, ce
   qui n'est pas la même chose qu'une absence confirmée) — cette nuance doit
   survivre jusqu'au texte généré, jamais diluée.
-- **Interdiction stricte de toute mention de mobilité** (y compris en
-  négation — "sans nécessité de mobilité" viole la règle autant que
-  l'affirmer) quand la zone l'impose. Un bug réel a montré que le LLM
-  pouvait nier la mobilité au lieu de simplement se taire dessus ; le
-  prompt interdit désormais le mot et ses synonymes sous toute forme.
+- **Mobilité en zone France** : l'analyse ne doit jamais suggérer de
+  mettre la mobilité en avant dans la candidature. Le prompt vise plus
+  strict, le silence total (le mot et ses synonymes interdits sous toute
+  forme), et `tests/test_generation.py` contrôle ce silence : marge de
+  sécurité. Une négation (« éviter toute mention de mobilité ») n'est plus
+  une violation depuis la session 26 : seul le candidat lit l'analyse,
+  rien ne part chez un recruteur.
 - **Sortie structurée sans second appel LLM** (`StructuredAnalysis`,
   correctif post-session 9) : `matches`/`gaps`/`uncertain_flags` sont
   reconstruits **en Python** directement depuis `ScoringResult`, pas
@@ -636,7 +683,8 @@ Points clés :
 Voir §4 pour les 3 décisions. Point notable : `orchestrator/agent.py` ne
 contient **aucun code qui envoie ou soumet quoi que ce soit à un système
 externe** — il s'arrête après avoir produit le markdown et mis à jour le
-statut en base (règle CLAUDE.md non négociable).
+statut en base. L'envoi d'une candidature relève d'un autre module, et
+seulement après validation (ADR-015).
 
 `orchestrator/run.py` est le point d'entrée CLI, avec un mode offre unique
 (`--offer-id N`) et un mode batch (toutes les offres `nouveau`), plus un
@@ -645,10 +693,11 @@ de saturer le rate limit Mistral en traitement par lot.
 
 ### 5.6 `api/` — l'API HTTP et le dashboard
 
-**`api/main.py`** expose 6 endpoints, en pure exposition de ce que
+**`api/main.py`** expose 12 endpoints, en pure exposition de ce que
 l'orchestrateur produit déjà (aucune nouvelle logique métier) — à
-l'exception de `POST /offers/{id}/verdict`, qui écrit un jugement humain,
-jamais un résultat de pipeline :
+l'exception de `POST /offers/{id}/verdict` et des trois gestes sur une
+candidature, qui écrivent un jugement humain, jamais un résultat de
+pipeline :
 
 | Endpoint | Rôle |
 |---|---|
@@ -658,6 +707,12 @@ jamais un résultat de pipeline :
 | `GET /owner` | `{"owner": true/false}` : le jeton envoyé est-il celui du propriétaire ? Utilisé par le dashboard avant de garder un jeton collé. |
 | `POST /offers/{id}/verdict` | Propriétaire seulement (401 sinon). Enregistre (ou efface, `verdict: null`) le tri manuel. Simple écriture en base, disponible dans les deux `API_MODE`. |
 | `POST /analyze` | Propriétaire seulement. Relance le pipeline complet sur une offre déjà en base. Synchrone (~30-90s), désactivé (503) en mode `readonly`. |
+| `GET /applications` | Propriétaire seulement. Les candidatures avec leur offre (statut, canal, empreinte, dates). |
+| `GET /applications/{id}` | Propriétaire seulement. Une candidature : notification, lettre en texte, trace. |
+| `GET /applications/{id}/cv.html`, `…/lettre.html` | Propriétaire seulement. Le document tel que généré, servi avec une CSP sans script (`default-src 'none'`). |
+| `POST /applications/{id}/approve` | Propriétaire seulement. « Postuler » : `en_attente` → `validee`, avec le `files_hash` du dossier affiché (409 s'il a changé ou si le statut ne s'y prête pas). N'envoie rien. |
+| `POST /applications/{id}/ignore` | Propriétaire seulement. « Ignorer », retire aussi une validation pas encore suivie d'un envoi. |
+| `POST /applications/{id}/sent` | Propriétaire seulement. « Marquer comme envoyée » : `validee` ou `a_completer` → `envoyee`, avec ce qui prouve l'envoi et le jour (409 depuis un autre statut, 422 pour une preuve vide ou une date hors période). |
 
 Depuis la session 22 : les réponses de plus de 1 Ko sont compressées
 (`GZipMiddleware` : `GET /offers` passe de ~510 Ko à ~60 Ko sur le réseau) ;
@@ -694,7 +749,7 @@ rien à mettre à jour, et le déploiement reste « copier le dossier ».
 l'ancienne version des modules.
 
 Routage par hash (`#/`, `#/offres`, `#/trier`, `#/selection`,
-`#/coulisses`), avec le détail d'une offre ouvert dans un tiroir adressable
+`#/candidatures`, `#/coulisses`), avec le détail d'une offre ouvert dans un tiroir adressable
 (`#/offres?offre=4478`) — le bouton retour le ferme, et un lien vers une
 offre précise peut être partagé.
 
@@ -733,6 +788,16 @@ Les pages :
   rapport au dernier passage du scraper, pas à « maintenant ») : elles
   seront archivées à 30 jours par `storage/cleanup.py` (elles quittent le
   dashboard mais restent en base avec leur verdict).
+- **Candidatures** (session 28, propriétaire seulement : l'onglet n'apparaît
+  qu'avec le jeton, la page répond sinon par une invite à déverrouiller) —
+  les dossiers préparés, « À décider » en tête. Pour chacun : la
+  notification (fait sur l'entreprise, écarts, canal), le CV et la lettre
+  au format A4 dans un cadre `srcdoc` sans script, l'historique. «
+  Postuler » demande deux clics (le premier arme le bouton) et renvoie le
+  `files_hash` affiché ; rien n'est envoyé d'ici. Une fois validée, la
+  candidature propose le lien de candidature et « Marquer comme envoyée »
+  (ce qui prouve l'envoi, et le jour) ; une candidature envoyée affiche sa
+  date et sa preuve.
 - **Coulisses** — le pipeline expliqué avec ses vrais chiffres, le rythme
   de collecte jour par jour (les pannes s'y voient comme des trous),
   l'état de `GET /health`, et les trois règles non négociables.
@@ -744,18 +809,98 @@ le jeton collé est vérifié par `GET /owner` avant d'être gardé, puis déblo
 le tri et le détail de l'analyse (points forts, écarts, incertains). Sans
 lui, seuls les compteurs sont visibles et le tiroir le dit.
 
+### 5.7 `apply/` — le dossier de candidature (phases 1 et 2)
+
+Candidature semi-automatique (`docs/prompts/candidature-semi-auto.md`,
+ADR-015, ADR-016) : préparer le **dossier** d'une offre et le soumettre à la
+décision du candidat. Rien n'est envoyé. Les fichiers restent dans
+`applications/<job_id>/` (hors git) ; depuis la phase 2, une ligne
+`applications` (§5.1) au statut `en_attente` porte le HTML du CV et de la
+lettre et leur empreinte, pour la vue Candidatures du dashboard. C'est la
+seule écriture en base : l'offre et l'analyse sont lues en `READ ONLY`.
+
+| Option | Effet |
+|---|---|
+| `--job-id N` | Un dossier. Refusé si un autre dossier vivant existe pour le même poste (`dedup_key`). |
+| `--pending [--limit K]` | Toutes les offres éligibles sans candidature, meilleur score d'abord. Un échec n'arrête pas le lot. |
+| `--force` | Refaire un dossier `en_attente`, `validee` ou `ignoree` (la validation est retirée). Une candidature `envoyee` n'est jamais refaite. |
+| `--local` | Fichiers seulement, aucune ligne en base (essais). |
+
+Un échec de génération écrit une ligne `erreur` avec les problèmes du
+contrôle dans la trace ; elle se reprépare sans `--force`.
+
+```
+python -m apply.prepare --job-id N | --pending
+  portes : offre active, zone rhone_alpes ou suisse_romande, score >= 80,
+           pas jugée « pas intéressante », pas d'injection (safety.py),
+           langue fr ou en, offre encore en ligne (offer_page.py)
+  generate.py : claude -p isolé → JSON contraint par schéma
+                → contrôle du dossier (check.py) → 1 relance au plus
+  render.py   : Jinja2 → HTML → PDF (Edge via Playwright)
+  → cv.pdf, lettre.pdf, lettre.txt, dossier.json, trace.json, notif.md
+```
+
+| Module | Rôle |
+|---|---|
+| `offer_page.py` | Offre encore en ligne ? Canal de candidature (HelloWork, jobup natif, site employeur et ATS, e-mail écrit dans l'offre, LinkedIn). Requête HTTP simple, pas de navigateur. |
+| `safety.py` | Motifs d'injection et demandes de pièces sensibles (passeport, IBAN…) dans l'offre ; langue de l'offre. 0 alerte sur les 1 199 offres en base (mesuré). |
+| `profile.py` | Vues dérivées du profil : faits utilisables, notions et gaps à part, faits **affirmés** (phrases niées retirées : « pas de LangChain » ne vaut pas compétence), compétences tagguées « maîtrisé ». |
+| `identity.py` | `scoring/profile/identity.yaml` (hors git, modèle : `apply/identity.example.yaml`) : coordonnées, dates, diplômes, chunks de chaque expérience. Jamais envoyé au modèle. |
+| `check.py` | Contrôle déterministe d'un texte : nombre, outil, notion, niveau (« avancé » seulement si le profil le dit), langue, diplôme, certification, mobilité en zone France. |
+| `generate.py` | Prompt, schéma JSON, appel `claude -p`, contrôle de chaque champ. |
+| `render.py` + `templates/` | Gabarit calqué sur les CV 2026 : une colonne, texte réel, lisible par un ATS. |
+
+**Pourquoi le modèle ne rend pas de HTML.** Il remplit un schéma : bandeau,
+profil, points clés, puces d'expérience et de projet **chacune liée à son
+chunk**, lignes de compétences, lettre, citation de l'entreprise. Les
+coordonnées, dates, diplômes et certifications viennent d'`identity.yaml`.
+Le modèle ne peut donc pas se tromper d'adresse ni inventer un diplôme dans
+l'en-tête, et chaque puce se vérifie contre une source précise.
+
+**Le contrôle** (`check_dossier`) refuse :
+- un nombre absent du profil, et pour une puce un nombre absent de **son**
+  chunk ;
+- un outil non affirmé (une notion est signalée comme telle) ;
+- un niveau non affirmé, une langue, un diplôme ou une certification absents
+  du profil ;
+- la mobilité en zone France, et dans toutes les zones la vie privée
+  (conjoint, famille) : en Suisse, la lettre dit seulement que le logement
+  est déjà disponible, et le chunk `constraints::partner_relocation`
+  n'est jamais envoyé au modèle ;
+- une citation d'entreprise qui n'est pas mot pour mot dans l'offre ;
+- une lettre hors 250-400 mots ou pas dans la langue de l'offre ;
+- une formule creuse ;
+- une ligne de compétences « langues » ou « certifications », et une
+  signature dans la formule finale (le gabarit affiche et signe déjà).
+
+Les problèmes repartent au modèle une fois ; au second échec,
+`GenerationError` et `echec.json`, jamais de correction silencieuse.
+
+**Isolation de `claude -p`** (ADR-016) : dossier temporaire vide, aucun outil
+(`--tools ""`), `--strict-mcp-config`, pas de session enregistrée, pas de
+commande slash. Une consigne cachée dans une offre ne peut changer que du
+texte, que le contrôle relit ensuite.
+
+**PDF.** Les puces sont en ligne, jamais en position absolue : Chromium
+peint les éléments positionnés en dernier, et le texte extrait (ce que lit
+un ATS) mettait alors toutes les listes en fin de document. Sous Windows,
+Edge imprime le PDF : le headless shell embarqué par Playwright plante sur
+le PC du candidat (données ICU manquantes).
+
 ## 6. Règles métier critiques
 
 Ces règles viennent de `CLAUDE.md` et **conditionnent tout le pipeline** —
 elles ne sont jamais réinventées ailleurs dans le code :
 
-- **Priorités géographiques**, dans l'ordre : Suisse romande (1) → UAE/Golfe
-  (3, priorité absolue en type de rôle mais rang 3 dans `ZONE_CONFIG` faute
-  de source de scraping dédiée à ce jour) → Suisse alémanique/italienne (4)
-  → Lyon/Rhône-Alpes (2 dans le code, repli pragmatique).
-  Implémentées dans `scoring/geography.py::ZONE_CONFIG`.
+- **Zones et score** (session 25) : la zone ne change pas le score. Suisse
+  et Lyon sont équivalentes ; la légère préférence pour la Suisse ne joue
+  que sur l'ordre de la file du batch (`ZONE_CONFIG.priority_rank` : Suisse
+  romande 1, Rhône-Alpes 2, Suisse autre 3, France hors Rhône-Alpes 4,
+  UAE 5). Les Émirats ne sont plus collectés (`scraper/linkedin.py`,
+  `UAE_LOCATIONS`), mais les offres déjà en base restent.
 - **Séparation stricte du signal de mobilité par géographie** :
-  - Lyon/France : zéro mention, y compris en négation.
+  - Lyon/France : jamais de mobilité suggérée dans la candidature (un
+    rappel de ne pas en parler est permis).
   - Suisse : mobilité personnelle mentionnable.
   - UAE/Moyen-Orient : ouverture à la relocalisation explicite et assumée.
   Implémentée dans `scoring/profile/geography_rules.md` (règles de ton) et
@@ -767,10 +912,14 @@ elles ne sont jamais réinventées ailleurs dans le code :
   explicitement "maîtrisé" de "notions seulement" ; `_validate_items`
   filtre les sorties LLM malformées ; le prompt de génération interdit
   explicitement d'inventer une compétence absente des matches fournis.
-- **Jamais de soumission automatique de candidature** : aucun module du
-  projet n'envoie quoi que ce soit à un système externe. Le pipeline
-  s'arrête à la production de l'analyse markdown + statut en base ; la
-  validation humaine est le seul chemin vers une action externe.
+- **Validation par geste explicite** (session 27, ADR-015) : rien ne part
+  vers un système externe sans un geste humain enregistré sur l'offre (✅
+  Telegram ou bouton « Postuler »). Un verdict n'est pas une validation.
+  Tout soumetteur démarre en `dry_run`, `envoyee` exige une preuve, et un
+  CAPTCHA ou un contrôle anti-robot donne `a_completer`, sans contournement.
+  Aucun soumetteur n'existe encore : le pipeline s'arrête à l'analyse.
+- **CV et lettre sans mobilité en France** : contrairement à l'analyse, ils
+  n'en parlent pas du tout, pas même en négation.
 
 ## 7. Déploiement
 
@@ -860,7 +1009,13 @@ au pire que l'offre en cours.
 | `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, archivage (offre, verdict et analyse conservés ; réactivation par `upsert_job`, `mark_seen`, `refresh_job`), import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
 | `tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
 | `tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
-| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, aucun propriétaire sans `OWNER_TOKEN` |
+| `tests/test_apply_offer_page.py` | Offre en ligne ou expirée et canal, sur des extraits de pages réelles (`tests/fixtures/offer_pages/`) : HelloWork, jobup natif et externe, e-mail de candidature dans l'offre |
+| `tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
+| `tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
+| `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
+| `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, envoi manuel (refusé avant validation, preuve vide, date future ou antérieure au dossier), `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
+| `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
+| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
 (`tests/db_fixture.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un
@@ -875,7 +1030,9 @@ en bout via des runs réels sur des offres synthétiques + réelles,
 
 ## 10. Décisions techniques et pourquoi
 
-Sélection des décisions les plus susceptibles de surprendre quelqu'un qui
+Les décisions sont désormais consignées une par une dans
+[`docs/adr/`](docs/adr/README.md) (contexte, options écartées,
+conséquences). Résumé des plus susceptibles de surprendre quelqu'un qui
 lit le code sans avoir lu tout `ROADMAP.md` :
 
 - **Environnement virtuel dédié (`job-agent/.venv`)** : `chromadb` et
@@ -1030,7 +1187,12 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare; do .venv/Scripts/python.exe tests/test_$t.py; done
+
+# Préparer le dossier de candidature d'une offre (local : CV, lettre, notif.md)
+.venv/Scripts/python.exe -m apply.prepare --job-id 8081
+# Préparer tous les dossiers éligibles (écrit des lignes applications en_attente)
+.venv/Scripts/python.exe -m apply.prepare --pending --limit 5
 
 # Docker (mode full, local)
 docker compose up -d
@@ -1038,23 +1200,5 @@ docker compose up -d
 
 ## 14. Glossaire
 
-- **Chunk** — unité de découpage du profil candidat, une section
-  `## chunk: nom` dans `scoring/profile/*.md`, indexée individuellement
-  dans ChromaDB.
-- **Zone géographique** — une des 6 valeurs produites par
-  `check_geography_rules` : `suisse_romande`, `rhone_alpes`, `uae_gcc`,
-  `suisse_autre`, `autre_france`, `inconnu`.
-- **Flag incertain (`uncertain_flag`)** — signal produit quand aucun match
-  RAG fiable n'a été trouvé pour une exigence, distinct d'un **gap**
-  (compétence constatée absente). Un flag incertain ne veut pas dire
-  "compétence absente", mais "pas de preuve trouvée".
-- **Trace** — journal structuré (JSON) de chaque décision prise par un
-  agent (géographie, requêtes RAG avec distances, flags), produit à 3
-  niveaux (orchestrateur, scoring, génération) pour un audit complet a
-  posteriori.
-- **Seuil de bruit (`noise_threshold`)** — distance cosinus au-delà de
-  laquelle un résultat RAG est considéré comme non pertinent, calculée
-  dynamiquement (§5.3).
-- **Atome** — élément technique individuel constitutif d'une exigence
-  composite extraite par le LLM (ex. "ISO 13485" est un atome de la
-  compétence composite "gouvernance QMS (...)").
+Déplacé dans [`GLOSSARY.md`](GLOSSARY.md), à la racine : une seule source
+pour le vocabulaire du projet, avec les ambiguïtés encore ouvertes.

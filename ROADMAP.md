@@ -3292,3 +3292,331 @@ appels de scoring + 1 de génération chacune). Les 19 `echec` du 2026-11-10
 - Tests en CI ; Vercel avec cache CDN sur `/offers` ; modèle et version de
   prompt enregistrés avec chaque analyse ; « À la une » qui tient compte de
   la fraîcheur ; pagination des colonnes de la Sélection.
+
+---
+
+## Session 23 — couche de préférence (2026-11-22)
+
+**Constat :** le score LLM mesure l'adéquation de compétences, pas le type de
+poste que l'utilisateur lit ou rejette. AUC 0,89, mais à ≥ 70 seules 60 % des
+offres jugées sont intéressantes ; 378 des 540 rejets sont en Suisse romande
+(finance/audit, recherche pure, quant, fraude, hors métier noté 72-75).
+
+**Fait :**
+- `fix(scoring)` : une exigence partiellement couverte n'est plus classée en
+  gap entier (cas Power BI) : prompt de `scoring/agent.py`.
+- `scoring/preference.py` : TF-IDF du titre + score LLM, régression
+  logistique, entraînée sur les verdicts. Évaluation hors échantillon :
+  validation croisée **0,893 → 0,961**, offres les plus récentes (modèle
+  appris sur les anciennes) **0,892 → 0,951** ; à rappel 80 %, précision
+  46 % → 73 % (d'abord noté 51 % : le calcul coupait au milieu des scores
+  ex æquo, corrigé en session 24). `scoring/preference_run.py` : rapport +
+  classement des offres non jugées. 7 tests (`tests/test_preference.py`).
+
+**Pas fait (décisions à prendre) :**
+- Rien n'est écrit en base ni affiché au dashboard : il faudrait une colonne
+  (ex. `interest_prob`) et un tri/badge côté API. Migration Neon à valider.
+- C'est un re-classement, pas un filtre : un type de poste jamais vu peut
+  être sous-classé. À réentraîner à chaque lot de verdicts.
+- Pas de données `suisse_autre` : le modèle ne dit rien sur cette zone.
+- Piste non mesurée : plafonner le score quand `role_focus == "hors_data"`.
+
+---
+
+## Session 24 — la préférence branchée, pas encore déployée (2026-11-22)
+
+**Fait (branche `feat/scoring-eval`) :**
+- Colonne `jobs.interest_prob`, remplie par
+  `python -m scoring.preference_run --write` : offres actives, non jugées,
+  hors UAE. Ne touche ni score ni verdict. Étape finale de la CI, qui ne
+  journalise que des compteurs (logs Actions).
+- API : `interest_prob` servie au seul propriétaire.
+- Dashboard : « Trier » et « Offres » triées par pertinence, pastille
+  « Pertinence 87 % », tri « Score » toujours disponible.
+
+**Écarts au plan, et pourquoi :**
+- Le repli `score/100` était faux : 229 des 287 offres en attente sont aux
+  UAE, sans probabilité, et prenaient 50 des 60 premières places de
+  « Trier ». Tri par groupes à la place (`byRelevance`, `format.js`) :
+  P ≥ 50 %, puis sans probabilité par score, puis P < 50 %, puis jugées.
+- scikit-learn était déjà dans `docker/requirements-lock.txt` (dépendance de
+  sentence-transformers) : déclaré dans `requirements.txt`,
+  `requirements-analysis.txt` supprimé, aucune installation en plus en CI.
+- Pastille à côté du titre : la colonne des puces est masquée sous 1080 px.
+
+**Vérifié :**
+- Les 11 scripts de tests hors ligne, sur Postgres jetable. Pas lancés :
+  `test_generation.py` (lit Neon, appelle Mistral), `test_llm_retry_live.py`.
+- Dashboard sur données fictives : propriétaire, visiteur, 375/800/1280 px.
+- Le gain ne vient pas des republications : validation croisée groupée par
+  titre 0,958 ; offres récentes aux titres jamais vus (n=161) 0,908 → 0,949,
+  précision à rappel 80 % 45 % → 65 %.
+- Pas vérifié : effet du prompt « gap partiel » (session 23) sur de vraies
+  offres (aucun rejeu `scoring/eval/replay.py`), workflow CI réel.
+
+**Déploiement, dans cet ordre (rien n'est fait, Neon n'a pas la colonne) :**
+1. `python -c "from storage.db import init_db; init_db()"`, après accord.
+   Comptes offres / verdicts / analyses identiques avant et après.
+2. `python -m scoring.preference_run --write`, après accord.
+3. Fusion dans `master`. **Jamais avant 1** : Render redéploie au commit et
+   `/offers` échouerait sur la colonne absente. Même raison pour l'API
+   lancée en local depuis cette branche. Attention, `scraper.run`,
+   `storage.cleanup` et `orchestrator.run` appellent `init_db()` : lancés
+   depuis cette branche, ils migrent Neon.
+
+**Bug trouvé, pas corrigé (prioritaire) :**
+- `check_geography_rules` classe en `autre_france` la plupart des 81 offres
+  jobup de cette zone, qui sont en Suisse romande (Meyrin, Carouge, Pully,
+  Plan-les-Ouates, « Genf »...) : communes absentes des mots-clés. Le code
+  actuel donne le même résultat. Conséquences : règle de ton France (zéro
+  mobilité) appliquée à des offres suisses, priorité géographique perdue,
+  statistiques par zone faussées. Quelques cas ne sont pas suisses
+  (Aix-en-Provence, liste de villes US) : ne pas tout basculer sur la source.
+  À corriger, puis re-noter les offres touchées (écriture Neon + Mistral).
+- 2 offres stockées `suisse_romande` que le code actuel classe `rhone_alpes`.
+
+---
+
+## Session 25 — géographie corrigée, zone neutre dans le score (2026-11-23)
+
+**Décisions de l'utilisateur :** plus de préférence pour les Émirats
+(collecte arrêtée, rien supprimé, reprise possible) ; légère préférence pour
+la Suisse puis Lyon, mais équivalentes pour le score.
+
+**Fait (branche `fix/geographie-zones`) :**
+- `check_geography_rules(location, source=None)` : une offre jobup sans
+  signal français ou étranger est romande (`source_jobup`) ; communes vues
+  en base ajoutées (hors homonymes français) ; villes françaises et
+  étrangères ajoutées pour que le repli ne les rende pas suisses. `source`
+  passé par tous les appelants de `score_offer`.
+- Zone neutre dans le score : `priority_rank` retiré des prompts de scoring
+  et d'analyse, consigne explicite au LLM. Le rang n'ordonne plus que la
+  file : Suisse romande 1, Rhône-Alpes 2, Suisse autre 3, France hors RA 4,
+  UAE 5.
+- LinkedIn : `DEFAULT_LOCATIONS = ["Genève", "Vaud"]`, `UAE_LOCATIONS` gardé
+  pour reprendre (`--linkedin-location Dubai --linkedin-location "Abu Dhabi"`).
+- jobup : un « Lieu de travail » vide ne prend plus le libellé suivant
+  (4 offres avaient « Taux d'activité: » pour lieu).
+
+**Mesuré sur Neon, en lecture seule :** 82 offres sur 1 088 changent de zone
+avec le nouveau code, toutes à raison : 79 jobup `autre_france` → romande,
+2 « Crolles - 38 » romande → Rhône-Alpes (bug de sous-chaîne d'avant la
+session 19), 1 offre multi-sites US → `inconnu`. 70 actives, 54 déjà
+jugées (52 rejetées), 16 en attente.
+
+**Écrit sur Neon, avec accord (sans `init_db()`, donc sans la colonne
+`interest_prob` de la session 24) :**
+- Zones des 82 offres corrigées en une transaction. Offres, verdicts et
+  analyses inchangés (1 088 / 770 / 625) ; plus aucune zone divergente.
+  Sauvegarde des lignes touchées gardée hors dépôt.
+- Les 16 actives en attente re-notées (pipeline complet, analyses
+  régénérées), toutes `analyse`, aucun échec. Toutes sont jobup, devenues
+  romandes : score moyen 70 → 76 (7 en hausse de 10 points ou plus, 1 en
+  baisse de 6), 59 → 70 gaps au total. Les 54 offres déjà jugées
+  gardent leur ancien score.
+
+**Trouvé, pas corrigé (prioritaire) :** 27 des 73 analyses en zone France
+(toutes antérieures à cette session, 26 en Rhône-Alpes) parlent de mobilité
+par la négative (« éviter toute mention de mobilité »), en violation de la
+règle. Le prompt l'interdit déjà (`generation/analysis.py`, règle 1) :
+Mistral ne la suit pas, et aucun contrôle ne relit le texte. Piste : un
+contrôle déterministe après génération (mots interdits en zone sans
+mobilité), avec une nouvelle tentative puis un échec explicite, puis
+régénérer les 27 analyses (Mistral).
+
+**Pas fait, accord requis :**
+- Effet réel de la consigne « zone neutre » sur les scores : non mesuré
+  (rejeu `scoring/eval/replay.py` = appels Mistral).
+- Les règles de ton du profil (`geography_rules.md`, hors git, secret CI
+  `JOB_AGENT_PROFILE`) parlent encore de « dernière priorité » pour la
+  Suisse alémanique et de relocalisation assumée aux UAE : la consigne du
+  prompt les neutralise pour le score, pas pour le texte. À réécrire par
+  l'utilisateur, puis secret à mettre à jour.
+- ADR-014 « zone neutre dans le score » proposé, pas écrit.
+- Les offres UAE ne seront plus revues par la collecte : `storage.cleanup`
+  les archivera après 30 jours (archivées, pas supprimées, ADR-007).
+
+---
+
+## Session 26 — règles de ton lues par zone, règle mobilité reformulée (2026-11-23)
+
+**Bug trouvé en mesurant :** la règle de ton venait d'une recherche
+sémantique sur une phrase par zone. En base, les analyses n'ont jamais reçu
+la règle romande ni la règle UAE : 285 analyses romandes et 200 UAE écrites
+sous la règle Suisse alémanique, 22 romandes sous la règle Lyon. ADR-001
+écartait déjà le RAG pour la géographie, le code le faisait encore pour la
+règle.
+
+**Corrigé (branche `fix/geographie-zones`) :**
+- `ZONE_TO_TONE_CHUNK` et `fetch_tone_chunk` (`scoring/agent.py`), lecture
+  par id (`get_profile_chunk`, `scoring/embeddings/index.py`). Le scoring et
+  la génération lisent la même règle. Une règle absente de l'index lève une
+  erreur. Le scoring reçoit une règle au lieu de trois.
+- Trace : l'étape `geography_tone` reste (le rejeu s'en sert pour l'écarter),
+  requête `id:<chunk>`, distance 0.
+- 2 tests (`tests/test_scoring_grounding.py`, 8/8) : chaque zone connue a
+  sa règle dans le profil réel, zones de droits différents sur des règles
+  distinctes ; la bonne règle est demandée pour une offre romande, aucune
+  pour `inconnu`. Vérifié sur l'index local : chaque zone reçoit sa règle.
+
+**Règle mobilité reformulée, avec accord :** les analyses ne sont lues que
+par l'utilisateur. En zone France, l'analyse ne suggère jamais de mettre la
+mobilité en avant ; rappeler de ne pas en parler est permis (`CLAUDE.md`,
+`GLOSSARY.md`, `DOCUMENTATION.md`, `geography_rules.md`). Le prompt de
+génération et `tests/test_generation.py` visent toujours le silence total.
+Les 27 analyses France qui disent « éviter toute mention de mobilité » ne
+sont donc pas un défaut. Première reformulation de la règle : la règle Lyon
+tombait 3e de sa propre recherche (ancres « Rhône-Alpes », « zéro signal »
+retirées) ; remises, 1re à 0,279.
+
+**Pas fait :**
+- Secret CI `JOB_AGENT_PROFILE` à mettre à jour avec le profil reformulé
+  (par l'utilisateur).
+- Analyses déjà en base : écrites sous la mauvaise règle pour la Suisse
+  romande et les UAE. Pas régénérées (Mistral, plusieurs centaines d'offres).
+  Effet attendu faible : la règle romande ajoute surtout le conjoint
+  mentionnable.
+
+---
+
+## Session 27 — candidature semi-automatique, phase 1 : le dossier en local (2026-11-29)
+
+Brief : `docs/prompts/candidature-semi-auto.md`. Décisions validées avant le
+code : ADR-015 (rien ne part sans geste humain explicite et tracé, `dry_run`
+par défaut, `envoyee` exige une preuve, CAPTCHA → `a_completer`) et ADR-016
+(CV et lettre par `claude -p` sur le PC, isolé, jamais dans la CI).
+`CLAUDE.md` et `GLOSSARY.md` mis à jour (section « Candidature »).
+
+**Phase 0, mesures (lecture seule) :**
+- Offres actives > 80 : environ 3 sur 10 ont un canal où un clic suffit
+  (formulaire HelloWork ou jobup) ; le reste passe par un site employeur,
+  un ATS ou LinkedIn.
+- Pages d'offre : règles d'expiration et de canal établies sur des pages
+  réelles (`apply/offer_page.py`, fixtures dans `tests/fixtures/offer_pages/`).
+  Piège : sur jobup, « n'est plus disponible » figure dans une table de
+  traduction de toutes les pages et ne veut rien dire.
+- Injection : 0 alerte sur les 1 199 offres après réglage (17 faux positifs
+  au départ, offres de rôles IA : « as an AI engineer », « prompt injection »).
+- Mistral : clé valide, mais 402 `billing_no_api_budget_configured` depuis
+  le 25/11 ; 52 offres non scorées. À régler côté facturation par
+  l'utilisateur ; les runs GitHub restent verts malgré l'échec (à corriger).
+
+**Phase 1, fait (`apply/`, détail en DOCUMENTATION §5.7) :**
+- `python -m apply.prepare --job-id N` : portes, génération, contrôle, PDF,
+  `applications/<id>/` (hors git). Base lue en `READ ONLY`, rien n'est envoyé.
+- Identité (coordonnées, dates, diplômes) dans `scoring/profile/identity.yaml`,
+  hors git, jamais envoyée au modèle. Le modèle remplit un schéma ; chaque
+  puce cite son chunk et ne peut reprendre que les chiffres de ce chunk.
+- Le CV de référence contenait des écarts au profil (70 % inventé, Linux,
+  Excel, LangChain, Scrum, espagnol…) : le contrôle les refuse tous. Chiffre
+  retenu avec l'utilisateur : 10 h → 35 min, sans pourcentage.
+- 41 tests hors ligne (`test_apply_*`), suite complète verte.
+
+**Essais réels :**
+- 7958 (Amiltone) : refusée avant génération, offre expirée. Le contrôle de
+  mise en ligne évite une génération pour rien.
+- 8081 (ASI, Lyon, fr) : conforme à l'essai 1, 24 s. Défauts vus à la
+  relecture et corrigés (prompt + contrôle) : signature en double, lignes
+  « Langues » et « Certifications » recopiées dans les compétences.
+- 8384 (Skyguide, Genève, en) : « 2027 » refusé à l'essai 1 (date de
+  disponibilité calculée par le modèle), conforme à l'essai 2.
+- Faux positif corrigé : « 8 » refusé dans les lettres pour Unit8. Un
+  chiffre du nom de l'entreprise est désormais permis (test ajouté).
+
+**A/B Sonnet medium contre Haiku high (ADR-016), 5 offres en ligne**
+(7682, 7854, 7416, 7862, 8115 ; 7811 sautée, expirée) :
+
+| | Sonnet medium | Haiku high |
+|---|---|---|
+| Conformes à l'essai 1 | 3 / 5 | 4 / 5 |
+| Échecs | 7862 (« Unit8 », faux positif corrigé depuis) ; 7854 (erreur transitoire de `claude -p`, conforme à l'essai 1 quand relancée) | aucun (7862 conforme à l'essai 2, en évitant le nom) |
+| Durée par offre | 37-55 s | 67-89 s |
+| Coût estimé par la CLI (abonnement, pas facturé) | 0,09-0,17 $ | 0,01-0,03 $ |
+
+Relecture côte à côte (7416, Groupe Mutuel) : les deux sont honnêtes,
+mêmes chunks. Sonnet écrit plus naturellement et accroche sur ce que
+l'offre dit de la culture de l'équipe. Haiku est plus énumératif, répète
+« Votre annonce » et produit des tournures maladroites (« 4 ans dans
+l'emploi actuel », « sans en être une implémentation certifiée »).
+
+**Décisions de l'utilisateur après l'A/B :**
+- Sonnet medium par défaut (ADR-016, section Suivi).
+- Plus jamais le conjoint ni la vie privée dans un CV ou une lettre, dans
+  aucune zone. En Suisse, seul le point pratique : basé à Lyon, logement
+  déjà disponible. Règle suisse et chunk `partner_relocation` réécrits dans
+  le profil (hors git), chunk exclu du prompt, motif `vie_privee` dans le
+  contrôle (test ajouté), index ChromaDB local reconstruit. Vérifié sur
+  7416 : la lettre ne dit plus que le point logement, conforme à l'essai 1.
+- Secret CI `JOB_AGENT_PROFILE` mis à jour le 2026-11-29 (`gh secret set`,
+  valeur passée par l'entrée standard) : archive des 4 fichiers `.md` du
+  profil, vérifiée avant envoi (extraction identique, 43 chunks). Couvre
+  aussi la reformulation de la session 26. `identity.yaml` n'y est pas :
+  la CI n'en a pas besoin.
+
+**Pas fait :**
+- Une erreur de `claude -p` n'est pas relancée (vue une fois sur 12 appels).
+- Phases suivantes : bot Telegram et table `applications` (migration à
+  valider avant Neon), soumetteurs HelloWork et jobup en `dry_run`, suivi
+  Outlook par Graph.
+
+## Session 28 — candidature semi-automatique, phase 2 : table et dashboard (2026-11-29)
+
+Choix de l'utilisateur en début de phase : table et dashboard maintenant,
+bot Telegram en phase 3 ; Neon garde le HTML du CV et de la lettre (les PDF
+restent sur le PC, liés par une empreinte) ; accord permanent pour
+qu'`apply.prepare` écrive dans `applications` (et seulement là) ; lot à la
+demande (`--pending`), planification avec le bot.
+
+**Fait (détail en DOCUMENTATION §5.1, §5.6, §5.7) :**
+- Table `applications`, une ligne par offre, transitions dans
+  `storage/applications.py`, chacune ajoutée à `trace`. Contraintes SQL :
+  pas de `validee` sans geste humain, pas d'`envoyee` sans preuve.
+- La validation est liée à l'empreinte des PDF affichés : un dossier
+  régénéré n'est plus validé (409 sur un clic sur l'ancien).
+- Doublons : clé entreprise|intitulé normalisés, toutes sources ; une
+  entreprise inconnue ou anonyme ne prouve rien.
+- `apply.prepare` écrit la ligne (`en_attente` ou `erreur`), options
+  `--pending`, `--force`, `--local`.
+- API : 5 routes propriétaire (`/applications…`), `no-store`, documents
+  servis avec une CSP sans script. L'API n'importe toujours ni torch ni
+  Playwright (ADR-008).
+- Dashboard : vue Candidatures, cachée aux visiteurs. Aperçu A4 du CV et de
+  la lettre, « Postuler » en deux clics, « Ignorer ». Vérifiée dans le
+  navigateur sur une base jetable remplie de fausses offres (bureau,
+  mobile, vue visiteur), jamais sur Neon.
+- Neon migré le 2026-11-29 avec l'accord de l'utilisateur : colonne
+  `jobs.interest_prob` (session préférence, pas encore sur Neon) et table
+  `applications` (27 colonnes, 6 contraintes, index `dedup_key`). Script
+  purement additif ; 1 199 offres intactes.
+- Tests : `test_applications.py`, `test_apply_prepare.py`, cas
+  candidatures dans `test_api.py`.
+
+**Premier lot réel** (`--pending --limit 5`, avec l'accord de l'utilisateur) :
+1 dossier sur 5. 5722 (Suisse romande, score 92) conforme à l'essai 1
+en 83 s, ligne `en_attente` sur Neon, non validée. Refus : 7958 et 6352
+expirées (aucun appel au modèle), 7416 et 8384 déjà préparées en local
+pendant la phase 1.
+
+**Décision de l'utilisateur :** en zone Suisse, la lettre reste datée de
+l'adresse suisse, même si son texte dit « basé à Lyon ».
+
+**5722 validée par l'utilisateur** (« Postuler », dashboard local sur
+Neon), empreinte vérifiée identique aux PDF locaux. Rien n'étant
+automatisé, l'envoi est manuel : ajout de **« Marquer comme envoyée »**
+(`mark_sent`, `POST /applications/{id}/sent`, formulaire du dashboard).
+Depuis `validee` ou `a_completer` seulement ; la preuve est la déclaration
+du candidat (mail de confirmation, référence), datée du jour à Paris ou
+d'un jour passé. Tests ajoutés (stockage et API, 41/41), vérifié dans le
+navigateur sur base jetable.
+
+**Pas fait :**
+- `--pending` reprend à chaque lot les offres refusées (expirées, dossier
+  local existant) : rien n'est écrit en base pour un refus, et elles
+  occupent des places de `--limit`.
+- 8384 a un dossier local antérieur à la règle vie privée : à refaire avec
+  `--force` avant usage.
+- Le rechargement de la page après un 409 n'est testé qu'au niveau de l'API.
+- La branche `feat/candidature-semi-auto` n'est pas fusionnée : Neon est
+  migré, la fusion peut donc se faire sans casser l'API déployée.
+- Phase 3 (bot Telegram, ✅/❌, planification), phase 4 (soumetteurs en
+  `dry_run`), phase 5 (suivi Outlook par Graph).

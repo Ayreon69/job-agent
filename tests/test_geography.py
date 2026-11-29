@@ -11,13 +11,13 @@ from scoring.geography import check_geography_rules
 
 CASES = [
     ("Genève, Suisse", "suisse_romande", 1, True),
-    ("Zurich (ZH)", "suisse_autre", 4, True),
+    ("Zurich (ZH)", "suisse_autre", 3, True),
     ("Lyon 3e arrondissement", "rhone_alpes", 2, False),
     ("Civrieux (01)", "rhone_alpes", 2, False),
     ("Bourgoin-Jallieu (38300)", "rhone_alpes", 2, False),
     ("Villefranche-sur-Saône, 69400", "rhone_alpes", 2, False),
-    ("Dubai, UAE", "uae_gcc", 3, True),
-    ("Paris 8e", "autre_france", None, False),
+    ("Dubai, UAE", "uae_gcc", 5, True),
+    ("Paris 8e", "autre_france", 4, False),
     ("Suisse", "inconnu", None, False),
     ("Full remote", "inconnu", None, False),
     ("Fribourg", "suisse_romande", 1, True),
@@ -36,7 +36,7 @@ CASES = [
     # Non-régression : une abréviation cantonale suisse-alémanique connue ne
     # doit jamais être classée romande — la ville connue (suisse_autre) doit
     # gagner avant que le repli cantonal romand ne soit même consulté.
-    ("Winterthur ZH", "suisse_autre", 4, True),
+    ("Winterthur ZH", "suisse_autre", 3, True),
     # Session 19 : correspondance par mot entier. En sous-chaîne, "romande"
     # contenait "oman" (-> uae_gcc) et "Crolles" contenait "rolle" (-> une
     # offre iséroise classée Suisse romande, vue en base).
@@ -47,11 +47,45 @@ CASES = [
     # Formats LinkedIn (session 19).
     ("Geneva Metropolitan Area", "suisse_romande", 1, True),
     ("Étoy, Vaud, Switzerland", "suisse_romande", 1, True),
-    ("United Arab Emirates", "uae_gcc", 3, True),
-    ("Abu Dhabi Emirate, United Arab Emirates", "uae_gcc", 3, True),
+    ("United Arab Emirates", "uae_gcc", 5, True),
+    ("Abu Dhabi Emirate, United Arab Emirates", "uae_gcc", 5, True),
     ("Greater Lyon Area", "rhone_alpes", 2, False),
-    ("Zurich, Zurich, Switzerland", "suisse_autre", 4, True),
+    ("Zurich, Zurich, Switzerland", "suisse_autre", 3, True),
     ("Lisbon, Portugal", "inconnu", None, False),
+    # Session 25 : communes genevoises/vaudoises/neuchâteloises vues en base,
+    # classées à tort autre_france (règle de ton France sur une offre suisse).
+    ("Meyrin", "suisse_romande", 1, True),
+    ("Carouge", "suisse_romande", 1, True),
+    ("Chêne-Bourg", "suisse_romande", 1, True),
+    ("Plan-les-Ouates, Epalinges", "suisse_romande", 1, True),
+    ("Le Grand-Saconnex", "suisse_romande", 1, True),
+    ("Château d'Oex", "suisse_romande", 1, True),
+    ("Prilly", "suisse_romande", 1, True),
+    ("Fleurier", "suisse_romande", 1, True),
+    ("Genf", "suisse_romande", 1, True),
+    # Homonyme français volontairement absent de la liste : sans source, il
+    # reste français (une offre Hellowork « Aubonne » est dans le Doubs).
+    ("Aubonne", "autre_france", 4, False),
+    # Villes françaises nommées sans « France » ni département.
+    ("Aix-en-Provence, Blagnac", "autre_france", 4, False),
+    ("Clermont-Ferrand - 63", "autre_france", 4, False),
+]
+
+# (location, source, zone attendue, méthode attendue) — repli jobup : jobup
+# n'est interrogé que sur Genève, Vaud et Neuchâtel (session 25).
+SOURCE_CASES = [
+    ("Aubonne", "jobup", "suisse_romande", "source_jobup"),
+    ("Boussens", "jobup", "suisse_romande", "source_jobup"),
+    ("", "jobup", "suisse_romande", "source_jobup"),
+    ("Aix-en-Provence, Blagnac", "jobup", "autre_france", "ville_connue"),
+    ("Annecy, France", "jobup", "rhone_alpes", "ville_connue"),
+    ("Remote, France", "jobup", "autre_france", "aucun"),
+    ("Minneapolis, New York, Chicago", "jobup", "inconnu", "aucun"),
+    ("Boudry, Agno", "jobup", "suisse_romande", "ville_connue"),
+    ("Zurich", "jobup", "suisse_autre", "ville_connue"),
+    # Hors jobup, rien ne change.
+    ("Aubonne", "hellowork", "autre_france", "aucun"),
+    ("Boussens", None, "autre_france", "aucun"),
 ]
 
 
@@ -75,7 +109,17 @@ def main() -> None:
         if not ok:
             print(f"       attendu: zone={expected_zone!r} rank={expected_rank} mobility={expected_mobility}")
 
-    print(f"\n{len(CASES) - failures}/{len(CASES)} cas passés")
+    for location, source, expected_zone, expected_method in SOURCE_CASES:
+        verdict = check_geography_rules(location, source)
+        ok = verdict.zone == expected_zone and verdict.match_method == expected_method
+        failures += not ok
+        print(
+            f"[{'OK' if ok else 'FAIL'}] {location!r:40} source={source!r:11} -> zone={verdict.zone!r} "
+            f"method={verdict.match_method}" + ("" if ok else f"  (attendu {expected_zone!r} / {expected_method})")
+        )
+
+    total = len(CASES) + len(SOURCE_CASES)
+    print(f"\n{total - failures}/{total} cas passés")
     if failures:
         raise SystemExit(1)
 

@@ -124,7 +124,12 @@ def _card_field(lines: list[str], label: str) -> str | None:
         idx = lines.index(label)
     except ValueError:
         return None
-    return lines[idx + 1] if idx + 1 < len(lines) else None
+    value = lines[idx + 1] if idx + 1 < len(lines) else None
+    # An empty field is followed directly by the next label: 4 offers were
+    # stored with "Taux d'activité:" as their place (session 25).
+    if value is None or value.endswith(":"):
+        return None
+    return value
 
 
 # Card chrome that is never the company: trailer strings, plus

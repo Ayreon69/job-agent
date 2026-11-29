@@ -5,6 +5,8 @@ actual data these mirror.
 
 from __future__ import annotations
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -37,6 +39,7 @@ class OfferSummary(BaseModel):
     company: str | None
     status: str
     score: int | None = Field(default=None, description="Score 0-100, null if not yet analyzed")
+    interest_prob: float | None = Field(default=None, description="Owner only. P(interesting) learned from the owner's verdicts (scoring/preference.py), null for judged or archived offers and for zones the model does not learn. Never replaces score.")
     geography_zone: str | None = Field(default=None, description="Zone from check_geography_rules, null if not yet analyzed")
     gaps_count: int | None = Field(default=None, description="Number of confirmed gaps (ScoringResult.gaps via generation's StructuredAnalysis), null if not yet analyzed")
     uncertain_count: int | None = Field(default=None, description="Number of uncertain flags (ScoringResult.uncertain_flags), null if not yet analyzed")
@@ -60,6 +63,7 @@ class OfferDetailResponse(BaseModel):
     url: str
     status: str
     score: int | None = Field(default=None, description="Score 0-100, null if not yet analyzed")
+    interest_prob: float | None = Field(default=None, description="Owner only. P(interesting) learned from the owner's verdicts (scoring/preference.py), null for judged or archived offers and for zones the model does not learn. Never replaces score.")
     geography_zone: str | None = Field(default=None, description="Zone from check_geography_rules, null if not yet analyzed")
     published_at: str | None = Field(default=None, description="Publication date as scraped from the source offer (jobs.published_at), format varies by source and is not normalized")
     published_at_sortable: str | None = Field(default=None, description="published_at parsed into ISO 8601 (YYYY-MM-DD) so the dashboard can sort chronologically instead of lexicographically across sources' different date formats; null if published_at is missing or in an unrecognized format")
@@ -106,3 +110,47 @@ class VerdictResponse(BaseModel):
 
 class OwnerResponse(BaseModel):
     owner: bool = Field(description="The request carries the owner token (Authorization: Bearer <OWNER_TOKEN>)")
+
+
+class ApplicationSummary(BaseModel):
+    """One candidature (storage/applications.py) with its offer. Owner only."""
+    job_id: int
+    status: str = Field(description="Statut de candidature : brouillon, en_attente, validee, envoyee, a_completer, erreur, ignoree")
+    title: str
+    company: str | None
+    location: str | None
+    url: str
+    score: int | None
+    geography_zone: str | None
+    source: str
+    offer_archived: bool = Field(description="The offer is no longer seen by the scrapers (archived_at set)")
+    channel: str | None = Field(description="Where the candidature would go: hellowork, jobup, externe, email, linkedin_offsite...")
+    destination: str | None = Field(description="Employer URL or e-mail address, when known")
+    ats: str | None
+    lang: str | None
+    files_hash: str | None = Field(description="Fingerprint of the CV and letter PDFs; send it back to approve exactly these files")
+    prepared_at: str | None
+    approved_at: str | None
+    approved_via: str | None
+    submitted_at: str | None
+    response: str = Field(description="Réponse du recruteur : aucune, automatique, entretien, test, refus, offre")
+    notes: str | None
+    updated_at: str
+
+
+class ApplicationDetail(ApplicationSummary):
+    notif_markdown: str | None = Field(description="Summary for the decision: company fact, gaps, channel, checks")
+    letter_text: str | None
+    trace: list[dict] = Field(description="Every step recorded for this candidature, oldest first")
+    proof: dict | None = Field(description="Proof of sending: {mode: manuel, declaration, files_hash} for a manual send")
+
+
+class ApprovalRequest(BaseModel):
+    files_hash: str = Field(description="files_hash of the dossier the owner was shown; 409 if it changed since")
+
+
+class SentRequest(BaseModel):
+    """The owner sent the dossier themself and says what proves it."""
+    proof_note: str = Field(min_length=5, max_length=1000,
+                            description="What proves the sending: confirmation e-mail, reference, page...")
+    submitted_on: date | None = Field(default=None, description="Day it was sent, if not today (Europe/Paris)")
