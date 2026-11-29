@@ -46,6 +46,7 @@ class State:
     last_batch: str | None = None      # ISO day of the last batch started
     last_recap: str | None = None
     last_batch_result: dict = field(default_factory=dict)
+    typed_questions: dict = field(default_factory=dict)   # message_id -> [job_id, question index]
 
     @classmethod
     def load(cls, path: Path) -> "State":
@@ -158,6 +159,11 @@ class Bot:
         if not self._authorized(chat, user):
             logger.warning("Message ignoré : chat %s non autorisé", chat)
             return
+        replied = str((message.get("reply_to_message") or {}).get("message_id", ""))
+        if replied in self.state.typed_questions and message.get("text"):
+            job_id, q_index = self.state.typed_questions[replied]
+            self._on_typed_answer(job_id, q_index, message["text"].strip(), replied)
+            return
         command = (message.get("text") or "").split()[0].split("@")[0].lower() if message.get("text") else ""
         if command == "/recap":
             self.send_recap()
@@ -266,29 +272,61 @@ class Bot:
             self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
 
     def _on_answer(self, cq: dict, job_id: int, q_index: int, o_index: int) -> None:
-        """The candidate answers a submitter's question (rule 8). Kept for
-        this candidature and in the shared memory; once every question of
-        the stop is answered, the submitter resumes (the ✅ still holds)."""
-        from apply.submit.answers import AnswerMemory, Question, norm
-
+        """The candidate taps an option of a submitter's question (rule 8)."""
         message_id = cq["message"]["message_id"]
         with self.connect() as conn:
             app = get_application(conn, job_id)
             questions = pending_questions(app) if app else []
-            if q_index >= len(questions) or o_index >= len(questions[q_index]["options"]):
-                self.client.edit_markup(self.chat_id, message_id, None)
-                self.client.answer_callback(cq["id"], "Question périmée.")
+        if q_index >= len(questions) or o_index >= len(questions[q_index]["options"]):
+            self.client.edit_markup(self.chat_id, message_id, None)
+            self.client.answer_callback(cq["id"], "Question périmée.")
+            return
+        q = questions[q_index]
+        value = q["options"][o_index]
+        self.client.edit_message(self.chat_id, message_id,
+                                 f"✅ « {messages._e(value)} » : {messages._e(q['question'])}")
+        self.client.answer_callback(cq["id"], "Réponse enregistrée.")
+        self._keep_answer(job_id, q_index, q, value, questions)
+
+    def _on_typed_answer(self, job_id: int, q_index: int, text: str, message_id: str) -> None:
+        """The candidate replies to a question that takes a typed answer:
+        free text, or one of too many options for buttons."""
+        from apply.submit.form import match_option
+
+        with self.connect() as conn:
+            app = get_application(conn, job_id)
+            questions = pending_questions(app) if app else []
+        if q_index >= len(questions):
+            self.state.typed_questions.pop(message_id, None)
+            self.state.save(self.state_path)
+            self.client.send_message(self.chat_id, "Question périmée : la candidature a avancé depuis.")
+            return
+        q = questions[q_index]
+        value = text
+        if q["options"]:
+            value = match_option(q["options"], text)
+            if value is None:
+                self.client.send_message(self.chat_id, f"« {messages._e(text)} » ne correspond à aucune option de "
+                                                       f"« {messages._e(q['question'])} » : réponds de nouveau au "
+                                                       "message de la question.")
                 return
-            q = questions[q_index]
-            value = q["options"][o_index]
+        self.state.typed_questions.pop(message_id, None)
+        self.state.save(self.state_path)
+        self.client.send_message(self.chat_id, f"✅ « {messages._e(value)} » : {messages._e(q['question'])}")
+        self._keep_answer(job_id, q_index, q, value, questions)
+
+    def _keep_answer(self, job_id: int, q_index: int, q: dict, value: str, questions: list[dict]) -> None:
+        """Kept for this candidature and in the shared memory (salary aside,
+        apply/submit/answers.py); once every question of the stop is
+        answered, the submitter resumes (the ✅ still holds)."""
+        from apply.submit.answers import AnswerMemory, Question, norm
+
+        with self.connect() as conn:
             row = save_answer(conn, job_id, key=norm(q["question"]), question=q["question"], answer=value,
                               via="telegram")
             job = conn.execute("SELECT url, title FROM jobs WHERE id = %s", (job_id,)).fetchone()
         memory = self.answer_memory or AnswerMemory()
         memory.put(Question(q["question"], tuple(q["options"])), value, job_id, self.now().date())
-        self.client.edit_message(self.chat_id, message_id,
-                                 f"✅ « {messages._e(value)} » : {messages._e(q['question'])}")
-        self.client.answer_callback(cq["id"], "Réponse enregistrée.")
         logger.info("Candidature %d : réponse à la question %d enregistrée", job_id, q_index + 1)
         given = row["answers"] or {}
         if row["status"] == "validee" and self.submit and all(norm(x["question"]) in given for x in questions):
@@ -367,7 +405,10 @@ class Bot:
             if report.result and report.result.outcome == "questions":
                 for i, question in enumerate(report.result.questions):
                     text, keyboard = messages.question_message(report.job_id, report.title, i, question)
-                    self.client.send_message(self.chat_id, text, keyboard)
+                    sent = self.client.send_message(self.chat_id, text, keyboard)
+                    if messages.typed(question):
+                        self.state.typed_questions[str(sent["message_id"])] = [report.job_id, i]
+                        self.state.save(self.state_path)
         self._submissions = pending
 
     def wait_submissions(self, timeout: float | None = None) -> None:

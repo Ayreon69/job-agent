@@ -1,0 +1,222 @@
+"""apply/submit/ats.py and form.py offline (session 31).
+
+Pure part: how the model's mapping is checked (plan_page), the site key of
+real mode, free-text and salary answers. Browser part: the real submitter
+on local synthetic forms (tests/fixtures/ats_apply/, file:// URLs, Chrome
+installed), the model replaced by rules on the labels. No network, no
+database; a throwaway browser profile.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from apply.identity import load_identity
+from apply.profile import Profile
+from apply.submit.answers import AnswerMemory, Question, answer_questions, norm
+from apply.submit.ats import (
+    SYSTEM_PROMPT, AtsSubmitter, compatible, identity_values, plan_page, registrable, same_value,
+)
+from apply.submit.base import Candidate, SubmissionInput
+from apply.submit.browser import profile_dir
+from apply.submit.form import FormField, match_option
+from apply.submit.run import mode_key, submit_mode
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ats_apply"
+EXAMPLE = load_identity(Path(__file__).resolve().parent.parent / "apply" / "identity.example.yaml")
+CAND = Candidate("Camille", "Exemple", "camille@example.test", "+33 6 00 00 00 00")
+failures = 0
+
+
+def check(label: str, got, expected) -> None:
+    global failures
+    ok = got == expected
+    failures += 0 if ok else 1
+    print(f"[{'OK' if ok else 'FAIL'}] {label}: {got!r}" + ("" if ok else f"  (attendu {expected!r})"))
+
+
+def test_pure() -> None:
+    check("compatibilité : fichier ↔ cv, case ↔ consentement, texte ↔ coordonnée",
+          [compatible("file", "cv"), compatible("file", "email"), compatible("checkbox", "consentement_obligatoire"),
+           compatible("checkbox", "prenom"), compatible("email", "email"), compatible("select", "pays"),
+           compatible("text", "lettre_texte"), compatible("textarea", "lettre_texte"), compatible("file", "question")],
+          [True, False, True, False, True, True, False, True, False])
+    check("site du mode réel", (registrable("https://jobdb.softgarden.de/x"), registrable("https://careers.ex.com/j/1")),
+          ("softgarden.de", "ex.com"))
+    sub = AtsSubmitter()
+    check("ATS : jamais LinkedIn, ni HelloWork / jobup (soumetteurs dédiés)",
+          [sub.can_handle(u) for u in ("https://careers.ex.com/jobs/1", "https://www.linkedin.com/jobs/view/1",
+                                       "https://fr.linkedin.com/x", "https://www.jobup.ch/fr/x", "mailto:a@b.c")],
+          [True, False, False, False, False])
+    os.environ["SUBMIT_REAL"] = "hellowork,ats:ex.com"
+    check("mode réel par site", (mode_key(sub, "https://careers.ex.com/1"),
+                                 submit_mode({"channel": "externe", "destination": "https://careers.ex.com/1",
+                                              "url": "u"}, [sub]),
+                                 submit_mode({"channel": "externe", "destination": "https://autre.org/1", "url": "u"},
+                                             [sub])),
+          ("ats:ex.com", ("ats:ex.com", False), ("ats:autre.org", True)))
+    os.environ.pop("SUBMIT_REAL")
+    check("téléphone reformaté par le site : même valeur", (same_value("tel", "+33600000000", "+33 6 00 00 00 00"),
+                                                            same_value("text", "Lyon ", "Lyon")), (True, True))
+    check("option voulue : accents et casse ignorés, début unique", (
+        match_option(["France", "Suisse"], "suisse"), match_option(["Oui", "Non"], "o"),
+        match_option(["Suisse", "Suède"], "su")), ("Suisse", "Oui", None))
+
+    values = identity_values(EXAMPLE, "Camille", "Exemple", "camille@example.test", "+33 6 00 00 00 00",
+                             "suisse_romande")
+    files = {"cv": {"name": "CV_Camille_Exemple.pdf"}, "lettre_pdf": {"name": "Lettre_Camille_Exemple.pdf"}}
+    F = lambda key, kind, label, required=False, **kw: FormField(key=key, kind=kind, label=label, required=required, **kw)
+    fields = [F("a", "text", "Prénom", True), F("b", "select", "Pays", True, options=["France", "Suisse"]),
+              F("c", "checkbox", "J'accepte la politique de confidentialité", True),
+              F("d", "checkbox", "Newsletter", False), F("e", "file", "CV", True), F("f", "file", "Portfolio", False),
+              F("g", "textarea", "Message", False, maxlength=10), F("h", "text", "Date de naissance", True),
+              F("i", "select", "Ville", True, options=["Berne"]), F("j", "text", "Code promo", False),
+              F("k", "checkbox", "Je certifie détenir un permis B", True)]
+    mapping = {"a": "prenom", "b": "pays", "c": "consentement_facultatif", "d": "consentement_obligatoire",
+               "e": "cv", "f": "ignorer", "g": "lettre_texte", "h": "ignorer", "i": "ville", "j": "email",
+               "k": "question"}
+    plan = plan_page(fields, mapping, values, files, "Une lettre bien trop longue")
+    check("plan : valeurs prises par Python (prénom, pays de la zone, CV)",
+          [(a.field.key, a.value if not isinstance(a.value, dict) else a.value["name"], a.origin) for a in plan.actions],
+          [("a", "Camille", "profil:prenom"), ("b", "Suisse", "profil:pays"),
+           ("c", True, "consentement obligatoire (✅ sur l'offre)"), ("e", "CV_Camille_Exemple.pdf", "dossier:cv.pdf"),
+           ("j", "camille@example.test", "profil:email")])   # a model's slip on an optional field: shown in the trial
+    check("plan : case facultative jamais cochée, même reliée à « obligatoire »",
+          any("Newsletter" in s for s in plan.skipped), True)
+    check("plan : obligatoire ignoré ou introuvable dans le profil → question ; case-fait → question Oui/Non",
+          [(f.key, q.options) for f, q in plan.questions], [("h", ()), ("i", ("Berne",)), ("k", ("Oui", "Non"))])
+    check("plan : lettre trop longue pour le champ → bloquant (jamais tronquée)",
+          [b for b in plan.blockers if "lettre trop longue" in b] != [], True)
+    plan2 = plan_page([F("x", "file", "Lettre de recommandation", True)], {"x": "ignorer"}, values, files, "")
+    check("plan : fichier obligatoire non reconnu → bloquant", plan2.blockers,
+          ["fichier obligatoire non reconnu : « Lettre de recommandation »"])
+
+
+def test_answers(tmp: Path) -> None:
+    memory = AnswerMemory(tmp / "answers.yaml")
+    birth, salary = Question("Date de naissance", ()), Question("Prétentions salariales annuelles", ())
+    memory.put(birth, "01.02.1990", 1, date(2026, 11, 29))
+    memory.put(salary, "90000", 1, date(2026, 11, 29))
+    check("mémoire : réponse tapée gardée, salaire jamais", (memory.get(birth), memory.get(salary),
+                                                           norm(salary.text) in AnswerMemory(tmp / "answers.yaml").data),
+          ("01.02.1990", None, False))
+    calls = []
+    res = answer_questions([birth, salary, Question("Nationalité", ())], profile=Profile(facts=[], tone_rules={}),
+                           zone="suisse_romande", offer_title="x", given={norm(salary.text): "95000"}, memory=memory,
+                           runner=lambda *a: calls.append(a))
+    check("texte libre : candidat, mémoire, sinon à demander ; jamais au modèle",
+          ([(a.question.text, a.value, a.source) for a in res.answered], [q.text for q in res.missing], calls),
+          ([("Date de naissance", "01.02.1990", "memoire"), ("Prétentions salariales annuelles", "95000", "candidature")],
+           ["Nationalité"], []))
+
+
+def rules_runner(system: str, prompt: str, schema: dict, model: str, effort: str) -> dict:
+    """The model, replaced by rules on the labels (tests only)."""
+    if system != SYSTEM_PROMPT:   # answers.py: the profile settles nothing here
+        return {"structured_output": {"answers": []}}
+    import json
+    import re
+    fields = json.loads(prompt.split("\n", 2)[2].rsplit("</formulaire>", 1)[0])
+    rules = [(r"^prénom", "prenom"), (r"^nom\b", "nom"), (r"mail", "email"), (r"téléphone", "telephone"),
+             (r"^(importer un )?cv", "cv"), (r"lettre de motivation", "lettre_texte"), (r"^pays", "pays"),
+             (r"je consens|politique de confidentialité", "consentement_obligatoire"),
+             (r"futures opportunités", "consentement_obligatoire"),   # wrong on purpose: never ticked anyway
+             (r"fichiers supplémentaires", "ignorer")]
+    out = []
+    for f in fields:
+        source = next((s for pat, s in rules if re.search(pat, f["libelle"], re.IGNORECASE)), "question")
+        out.append({"key": f["key"], "source": source})
+    return {"structured_output": {"champs": out}}
+
+
+def run(tmp: Path, page: str, dry_run: bool, answers: dict[str, str] | None = None, mem: str = "m.yaml"):
+    folder = tmp / page.replace(".html", "")
+    folder.mkdir(exist_ok=True)
+    (folder / "cv.pdf").write_bytes(b"%PDF-1.4 cv")
+    (folder / "lettre.pdf").write_bytes(b"%PDF-1.4 lettre")
+    app = SubmissionInput(job_id=1, url=(FIXTURES / page).as_uri(), title="Data Analyst", company="Exemple SA",
+                          cv_pdf=folder / "cv.pdf", letter_pdf=folder / "lettre.pdf",
+                          letter_text="Lyon, le 1er décembre\n\nObjet : candidature\n\nMadame, Monsieur,\n\nTexte.",
+                          candidate=CAND, captures_dir=folder / "captures", zone="suisse_romande",
+                          answers=answers or {})
+    sub = AtsSubmitter(identity_loader=lambda: EXAMPLE, runner=rules_runner, memory=AnswerMemory(tmp / mem),
+                       site="test_ats", profile_loader=lambda: Profile(facts=[], tone_rules={}))
+    return sub.submit(app, dry_run)
+
+
+def test_browser(tmp: Path) -> None:
+    given = {norm("Civilité"): "Monsieur", norm("Disposez-vous d'un permis de travail suisse ?"): "non",
+             norm("Prétentions salariales annuelles (format : 75000)"): "95000"}
+    r = run(tmp, "une_page.html", dry_run=True)
+    check("questions sans réponse : arrêt, rien envoyé, toutes posées (liste, oui/non, texte libre)",
+          (r.outcome, [(q["question"], q["options"]) for q in r.questions]),
+          ("questions", [("Civilité", ["Monsieur", "Madame"]),
+                         ("Disposez-vous d'un permis de travail suisse ?", ["oui", "non"]),
+                         ("Prétentions salariales annuelles (format : 75000)", [])]))
+    check("bannière cookies : ses cases ne sont pas des champs", any("Analytique" in s for s in r.fields_seen), False)
+
+    r = run(tmp, "une_page.html", dry_run=True, answers=given)
+    filled = {f.name: (f.value, f.source) for f in r.filled}
+    check("essai : rempli, bouton d'envoi du formulaire non cliqué (pas « Postuler » de l'en-tête)",
+          (r.outcome, r.reason), ("essai", "rempli sur 1 étape(s), bouton « Envoyer ma candidature » non cliqué"))
+    check("essai : coordonnées du profil relues sur la page (téléphone reformaté accepté)",
+          (filled.get("Prénom"), filled.get("E-mail"), filled.get("Téléphone", ("",))[1]),
+          (("Camille", "profil:prenom"), ("camille@example.test", "profil:email"), "profil:telephone"))
+    check("essai : liste cachée (widget), radio et texte libre depuis les réponses du candidat",
+          (filled.get("Civilité"), filled.get("Disposez-vous d'un permis de travail suisse ?"),
+           filled.get("Prétentions salariales annuelles (format : 75000)")),
+          (("Monsieur", "candidature"), ("non", "candidature"), ("95000", "candidature")))
+    check("essai : CV ciblé listé, jamais téléversé ; lettre à partir de la formule d'appel",
+          (filled.get("Importer un CV"), filled.get("Lettre de motivation")),
+          (("CV_Camille_Exemple.pdf", "dossier:cv.pdf (téléversé seulement en mode réel)"),
+           ("lettre, 25 caractères", "dossier:lettre.txt")))
+    consents = [n for n in filled if n.startswith("consentement")]
+    check("consentement obligatoire coché et cité ; facultatif jamais",
+          (len(consents), "je consens" in consents[0] if consents else False,
+           any("futures opportunités" in n for n in filled)), (1, True, False))
+
+    r = run(tmp, "une_page.html", dry_run=False, answers=given)
+    check("réel : clic sur le bouton du formulaire, confirmation lue → envoyee avec preuve",
+          (r.outcome, (r.proof or {}).get("confirmation"), bool((r.proof or {}).get("capture"))),
+          ("envoyee", "Merci pour votre candidature", True))
+
+    r = run(tmp, "deux_etapes.html", dry_run=True, answers={norm("Date de naissance (jj.mm.aaaa) — date"): "01.02.1990"})
+    check("deux étapes : « Suivant » puis page finale, envoi non cliqué",
+          (r.outcome, r.reason), ("essai", "rempli sur 2 étape(s), bouton « Envoyer » non cliqué"))
+    check("deux étapes : pays de la zone choisi dans la liste, date tapée par le candidat",
+          ({f.name: f.value for f in r.filled}.get("Pays de résidence"),
+           {f.name: f.value for f in r.filled}.get("Date de naissance (jj.mm.aaaa) — date")), ("Suisse", "01.02.1990"))
+    r = run(tmp, "deux_etapes.html", dry_run=False, answers={norm("Date de naissance (jj.mm.aaaa) — date"): "01.02.1990"})
+    check("deux étapes en réel : envoyee", (r.outcome, (r.proof or {}).get("confirmation")),
+          ("envoyee", "Votre candidature a bien été envoyée"))
+
+    r = run(tmp, "offre.html", dry_run=True, answers=given)
+    check("page d'offre : suit « Postuler », jamais « Postuler via LinkedIn »", r.outcome, "essai")
+    r = run(tmp, "connexion.html", dry_run=True)
+    check("page de connexion : à compléter, aucun compte utilisé", (r.outcome, "connexion" in r.reason),
+          ("a_completer", True))
+
+
+def main() -> None:
+    test_pure()
+    with tempfile.TemporaryDirectory() as tmp:
+        test_answers(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            test_browser(Path(tmp))
+        finally:
+            shutil.rmtree(profile_dir("test_ats"), ignore_errors=True)
+    print(f"{'Tous les' if not failures else failures} cas {'passés' if not failures else 'en échec'}")
+    if failures:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

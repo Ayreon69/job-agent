@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature en deux étapes</title></head>
+<body>
+<!-- Synthetic two-step form (session 31): « Suivant » checks the step, then shows the next one. -->
+<form id="apply" onsubmit="event.preventDefault(); document.body.innerHTML = '<p>Votre candidature a bien été envoyée.</p>';">
+  <section id="step1">
+    <label for="fn">Prénom *</label><input id="fn" type="text">
+    <label for="ln">Nom *</label><input id="ln" type="text">
+    <label for="em">Adresse e-mail *</label><input id="em" type="email">
+    <label for="cv">CV (PDF) *</label><input id="cv" type="file">
+    <p id="err" role="alert" style="display:none">Le prénom est obligatoire.</p>
+    <button type="button" onclick="
+      if (!document.getElementById('fn').value) { document.getElementById('err').style.display = 'block'; return; }
+      document.getElementById('step1').remove(); document.getElementById('step2').style.display = 'block';">Suivant</button>
+  </section>
+  <section id="step2" style="display:none">
+    <fieldset><legend>Date de naissance (jj.mm.aaaa) *</legend><input id="dob" type="text" aria-label="date"></fieldset>
+    <label for="pays">Pays de résidence *</label>
+    <select id="pays" required><option value="">--</option><option>France</option><option>Suisse</option></select>
+    <label><input type="checkbox" required> J'accepte la politique de confidentialité *</label>
+    <button type="submit">Envoyer</button>
+  </section>
+</form>
+</body></html>

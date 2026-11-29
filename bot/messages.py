@@ -136,8 +136,9 @@ def submission(report, url: str) -> str:
         lines = [head, "", verdict]
         if filled:
             lines += ["", "<b>Champs remplis</b> :", *filled]
-        lines += ["", f"<i>Pour passer {_e(report.submitter)} en réel après avoir vu les captures : "
-                      f"SUBMIT_REAL={_e(report.submitter)} dans .env, puis redémarrer le bot. "
+        key = _e(report.mode_key or report.submitter)
+        lines += ["", f"<i>Pour passer {key} en réel après avoir vu les captures : ajouter {key} à "
+                      f"SUBMIT_REAL dans .env, puis redémarrer le bot. "
                       f"Cette candidature reste validée : {manual}</i>"]
         return "\n".join(lines)
     if r.outcome == "envoyee":
@@ -166,11 +167,28 @@ def parse_answer_callback(data: str) -> tuple[int, int, int] | None:
     return int(parts[1]), int(parts[2]), int(parts[3])
 
 
+MAX_BUTTONS = 8
+
+
+def typed(question: dict) -> bool:
+    """Answered by a typed reply: free text, or too many options to tap."""
+    return not question["options"] or len(question["options"]) > MAX_BUTTONS
+
+
 def question_message(job_id: int, title: str, index: int, question: dict) -> tuple[str, dict]:
-    """One question of a submitter (rule 8), its options as buttons."""
+    """One question of a submitter (rule 8): its options as buttons, or a
+    message to answer with Telegram's « Répondre »."""
     text = f"❓ <b>{_e(title)}</b>, question {index + 1} :\n« {_e(question['question'])} »"
-    return text, {"inline_keyboard": [[{"text": o, "callback_data": answer_callback(job_id, index, i)}
-                                       for i, o in enumerate(question["options"])]]}
+    if not typed(question):
+        return text, {"inline_keyboard": [[{"text": o, "callback_data": answer_callback(job_id, index, i)}
+                                           for i, o in enumerate(question["options"])]]}
+    options = question["options"]
+    if options:
+        shown = ", ".join(_e(o) for o in options[:15]) + (", …" if len(options) > 15 else "")
+        text += f"\n\nRéponds à ce message avec l'une des options : {shown}"
+    else:
+        text += "\n\nRéponds à ce message avec ta réponse, telle qu'elle doit figurer dans le formulaire."
+    return text, {"force_reply": True, "input_field_placeholder": "Ta réponse"}
 
 
 def recap(counts: dict[str, int], batch: dict[str, list[int]] | None) -> str:

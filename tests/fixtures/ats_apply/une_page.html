@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature — Exemple SA</title>
+<style>.chosen-hidden{display:none} .widget{display:inline-block;border:1px solid #999;padding:2px 8px}</style></head>
+<body>
+<!-- Synthetic form (session 31): the structures met on real external sites, no real data. -->
+<div id="cky-consent" class="cky-consent-container">
+  <p>Nous utilisons des cookies.</p>
+  <input type="checkbox" id="ckySwitchanalytics"><label for="ckySwitchanalytics">Activer Analytique</label>
+  <button type="button" onclick="document.getElementById('cky-consent').remove()">Refuser les cookies facultatifs</button>
+</div>
+<header><button type="button">Postuler</button> <button type="button">Postuler via LinkedIn</button></header>
+<h1>Data Analyst (H/F)</h1>
+<form id="apply" onsubmit="event.preventDefault(); document.body.innerHTML = '<h1>Merci pour votre candidature !</h1><p>Nous revenons vers vous rapidement.</p>';">
+  <label for="first">Prénom* Requis</label><input id="first" name="candidate[first_name]" type="text">
+  <label for="last">Nom* Requis</label><input id="last" name="candidate[last_name]" type="text">
+  <label for="mail">E-mail* Requis</label><input id="mail" name="candidate[email]" type="email">
+  <label for="tel">Téléphone* Requis</label><input id="tel" name="candidate[phone]" type="tel"
+    oninput="this.value = this.value.replace(/\s+/g, '')">
+  <label for="civ">Civilité <em>*</em></label>
+  <select id="civ" name="salutation" class="chosen-hidden">
+    <option value="">Choisissez SVP</option><option value="1">Monsieur</option><option value="2">Madame</option>
+  </select><div class="widget" role="combobox"><span>Choisissez SVP</span><input type="text" readonly aria-label="Search options"></div>
+  <label for="cv">Importer un CV* Requis</label><input id="cv" type="file" accept=".pdf,.doc,.docx" required>
+  <label for="more">Fichiers supplémentaires</label><input id="more" type="file">
+  <label for="letter">Lettre de motivation</label><textarea id="letter" name="cover_letter" maxlength="4000"></textarea>
+  <div><label for="q1">Disposez-vous d'un permis de travail suisse ? <em>*</em></label>
+    <div id="q1"><label><input type="radio" name="q[1]" value="radio0"> <span>oui</span></label>
+      <label><input type="radio" name="q[1]" value="radio1"> <span>non</span></label></div></div>
+  <label for="salary">Prétentions salariales annuelles (format : 75000) *</label><input id="salary" name="q[2]" type="text">
+  <label><input type="checkbox" name="consent" id="consent"> Requis. En envoyant ma candidature, je consens à ce
+    qu'Exemple SA stocke mes données personnelles pour traiter ma candidature.</label>
+  <label><input type="checkbox" name="consent_future" id="future"> Oui, Exemple SA peut me contacter au sujet de
+    futures opportunités.</label>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+</body></html>
