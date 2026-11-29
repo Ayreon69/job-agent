@@ -3600,6 +3600,15 @@ pendant la phase 1.
 **Décision de l'utilisateur :** en zone Suisse, la lettre reste datée de
 l'adresse suisse, même si son texte dit « basé à Lyon ».
 
+**5722 validée par l'utilisateur** (« Postuler », dashboard local sur
+Neon), empreinte vérifiée identique aux PDF locaux. Rien n'étant
+automatisé, l'envoi est manuel : ajout de **« Marquer comme envoyée »**
+(`mark_sent`, `POST /applications/{id}/sent`, formulaire du dashboard).
+Depuis `validee` ou `a_completer` seulement ; la preuve est la déclaration
+du candidat (mail de confirmation, référence), datée du jour à Paris ou
+d'un jour passé. Tests ajoutés (stockage et API, 41/41), vérifié dans le
+navigateur sur base jetable.
+
 **Pas fait :**
 - `--pending` reprend à chaque lot les offres refusées (expirées, dossier
   local existant) : rien n'est écrit en base pour un refus, et elles

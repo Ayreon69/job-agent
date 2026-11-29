@@ -182,7 +182,10 @@ voir `DOCUMENTATION.md`.
   (`can_handle`, `submit`). Démarre toujours en **`dry_run`** : il remplit,
   capture, et n'envoie pas.
 - **Preuve** (`proof`) — page de confirmation et capture, ou identifiant du
-  mail envoyé. Sans preuve, pas de statut `envoyee`.
+  mail envoyé. Sans preuve, pas de statut `envoyee`. Pour un **envoi
+  manuel** (le candidat envoie lui-même un dossier validé, « Marquer comme
+  envoyée »), la preuve est sa déclaration de ce qui atteste l'envoi : mail
+  de confirmation, référence (`mode: manuel`).
 - **Statut de candidature** — toujours qualifié ainsi, car « statut » seul
   reste celui de l'offre : `brouillon`, `en_attente`, `validee`, `envoyee`,
   `a_completer`, `erreur`, `ignoree`.

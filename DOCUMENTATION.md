@@ -260,8 +260,9 @@ transitions passent par `storage/applications.py` :
 
 ```
 (aucune) ──prepare──▶ en_attente ──approve──▶ validee ──(phase 4)──▶ envoyee
-              └─échec─▶ erreur
+              └─échec─▶ erreur                    └──mark_sent──▶ envoyee
 en_attente / validee / a_completer / erreur ──ignore──▶ ignoree
+validee / a_completer ──mark_sent──▶ envoyee   (envoi fait par le candidat)
 ```
 
 - `approve` n'accepte que le `files_hash` du dossier affiché : un dossier
@@ -269,6 +270,10 @@ en_attente / validee / a_completer / erreur ──ignore──▶ ignoree
 - Toute régénération retire la validation (retour à `en_attente`, tracé
   `validation_annulee`).
 - Une candidature `envoyee` n'est jamais réécrite.
+- `mark_sent` : le candidat a envoyé lui-même le dossier validé. La preuve
+  est sa déclaration (`{"mode": "manuel", "declaration", "files_hash"}` :
+  mail de confirmation, référence…), la date est celle du jour à Paris ou
+  un jour passé, jamais avant la préparation du dossier.
 
 L'orchestrateur écrit le statut final et l'analyse **dans la même
 transaction** (`save_analysis`) : une offre au statut `analyse` a toujours
@@ -688,9 +693,9 @@ de saturer le rate limit Mistral en traitement par lot.
 
 ### 5.6 `api/` — l'API HTTP et le dashboard
 
-**`api/main.py`** expose 11 endpoints, en pure exposition de ce que
+**`api/main.py`** expose 12 endpoints, en pure exposition de ce que
 l'orchestrateur produit déjà (aucune nouvelle logique métier) — à
-l'exception de `POST /offers/{id}/verdict` et des deux gestes sur une
+l'exception de `POST /offers/{id}/verdict` et des trois gestes sur une
 candidature, qui écrivent un jugement humain, jamais un résultat de
 pipeline :
 
@@ -707,6 +712,7 @@ pipeline :
 | `GET /applications/{id}/cv.html`, `…/lettre.html` | Propriétaire seulement. Le document tel que généré, servi avec une CSP sans script (`default-src 'none'`). |
 | `POST /applications/{id}/approve` | Propriétaire seulement. « Postuler » : `en_attente` → `validee`, avec le `files_hash` du dossier affiché (409 s'il a changé ou si le statut ne s'y prête pas). N'envoie rien. |
 | `POST /applications/{id}/ignore` | Propriétaire seulement. « Ignorer », retire aussi une validation pas encore suivie d'un envoi. |
+| `POST /applications/{id}/sent` | Propriétaire seulement. « Marquer comme envoyée » : `validee` ou `a_completer` → `envoyee`, avec ce qui prouve l'envoi et le jour (409 depuis un autre statut, 422 pour une preuve vide ou une date hors période). |
 
 Depuis la session 22 : les réponses de plus de 1 Ko sont compressées
 (`GZipMiddleware` : `GET /offers` passe de ~510 Ko à ~60 Ko sur le réseau) ;
@@ -788,7 +794,10 @@ Les pages :
   notification (fait sur l'entreprise, écarts, canal), le CV et la lettre
   au format A4 dans un cadre `srcdoc` sans script, l'historique. «
   Postuler » demande deux clics (le premier arme le bouton) et renvoie le
-  `files_hash` affiché ; rien n'est envoyé d'ici.
+  `files_hash` affiché ; rien n'est envoyé d'ici. Une fois validée, la
+  candidature propose le lien de candidature et « Marquer comme envoyée »
+  (ce qui prouve l'envoi, et le jour) ; une candidature envoyée affiche sa
+  date et sa preuve.
 - **Coulisses** — le pipeline expliqué avec ses vrais chiffres, le rythme
   de collecte jour par jour (les pannes s'y voient comme des trous),
   l'état de `GET /health`, et les trois règles non négociables.
@@ -1004,9 +1013,9 @@ au pire que l'offre en cours.
 | `tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
 | `tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
 | `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
-| `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
+| `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, envoi manuel (refusé avant validation, preuve vide, date future ou antérieure au dossier), `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
 | `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
-| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer), aucun propriétaire sans `OWNER_TOKEN` |
+| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
 (`tests/db_fixture.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un
