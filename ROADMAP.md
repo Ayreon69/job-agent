@@ -3476,3 +3476,75 @@ retirées) ; remises, 1re à 0,279.
   romande et les UAE. Pas régénérées (Mistral, plusieurs centaines d'offres).
   Effet attendu faible : la règle romande ajoute surtout le conjoint
   mentionnable.
+
+---
+
+## Session 27 — candidature semi-automatique, phase 1 : le dossier en local (2026-11-29)
+
+Brief : `docs/prompts/candidature-semi-auto.md`. Décisions validées avant le
+code : ADR-015 (rien ne part sans geste humain explicite et tracé, `dry_run`
+par défaut, `envoyee` exige une preuve, CAPTCHA → `a_completer`) et ADR-016
+(CV et lettre par `claude -p` sur le PC, isolé, jamais dans la CI).
+`CLAUDE.md` et `GLOSSARY.md` mis à jour (section « Candidature »).
+
+**Phase 0, mesures (lecture seule) :**
+- Offres actives > 80 : environ 3 sur 10 ont un canal où un clic suffit
+  (formulaire HelloWork ou jobup) ; le reste passe par un site employeur,
+  un ATS ou LinkedIn.
+- Pages d'offre : règles d'expiration et de canal établies sur des pages
+  réelles (`apply/offer_page.py`, fixtures dans `tests/fixtures/offer_pages/`).
+  Piège : sur jobup, « n'est plus disponible » figure dans une table de
+  traduction de toutes les pages et ne veut rien dire.
+- Injection : 0 alerte sur les 1 199 offres après réglage (17 faux positifs
+  au départ, offres de rôles IA : « as an AI engineer », « prompt injection »).
+- Mistral : clé valide, mais 402 `billing_no_api_budget_configured` depuis
+  le 25/11 ; 52 offres non scorées. À régler côté facturation par
+  l'utilisateur ; les runs GitHub restent verts malgré l'échec (à corriger).
+
+**Phase 1, fait (`apply/`, détail en DOCUMENTATION §5.7) :**
+- `python -m apply.prepare --job-id N` : portes, génération, contrôle, PDF,
+  `applications/<id>/` (hors git). Base lue en `READ ONLY`, rien n'est envoyé.
+- Identité (coordonnées, dates, diplômes) dans `scoring/profile/identity.yaml`,
+  hors git, jamais envoyée au modèle. Le modèle remplit un schéma ; chaque
+  puce cite son chunk et ne peut reprendre que les chiffres de ce chunk.
+- Le CV de référence contenait des écarts au profil (70 % inventé, Linux,
+  Excel, LangChain, Scrum, espagnol…) : le contrôle les refuse tous. Chiffre
+  retenu avec l'utilisateur : 10 h → 35 min, sans pourcentage.
+- 41 tests hors ligne (`test_apply_*`), suite complète verte.
+
+**Essais réels :**
+- 7958 (Amiltone) : refusée avant génération, offre expirée. Le contrôle de
+  mise en ligne évite une génération pour rien.
+- 8081 (ASI, Lyon, fr) : conforme à l'essai 1, 24 s. Défauts vus à la
+  relecture et corrigés (prompt + contrôle) : signature en double, lignes
+  « Langues » et « Certifications » recopiées dans les compétences.
+- 8384 (Skyguide, Genève, en) : « 2027 » refusé à l'essai 1 (date de
+  disponibilité calculée par le modèle), conforme à l'essai 2.
+- Faux positif corrigé : « 8 » refusé dans les lettres pour Unit8. Un
+  chiffre du nom de l'entreprise est désormais permis (test ajouté).
+
+**A/B Sonnet medium contre Haiku high (ADR-016), 5 offres en ligne**
+(7682, 7854, 7416, 7862, 8115 ; 7811 sautée, expirée) :
+
+| | Sonnet medium | Haiku high |
+|---|---|---|
+| Conformes à l'essai 1 | 3 / 5 | 4 / 5 |
+| Échecs | 7862 (« Unit8 », faux positif corrigé depuis) ; 7854 (erreur transitoire de `claude -p`, conforme à l'essai 1 quand relancée) | aucun (7862 conforme à l'essai 2, en évitant le nom) |
+| Durée par offre | 37-55 s | 67-89 s |
+| Coût estimé par la CLI (abonnement, pas facturé) | 0,09-0,17 $ | 0,01-0,03 $ |
+
+Relecture côte à côte (7416, Groupe Mutuel) : les deux sont honnêtes,
+mêmes chunks. Sonnet écrit plus naturellement et accroche sur ce que
+l'offre dit de la culture de l'équipe. Haiku est plus énumératif, répète
+« Votre annonce » et produit des tournures maladroites (« 4 ans dans
+l'emploi actuel », « sans en être une implémentation certifiée »).
+
+**Pas fait :**
+- Choix du modèle par défaut (à trancher par l'utilisateur ; `--model` et
+  `--effort` restent des options).
+- Mention du conjoint dans les lettres suisses : conforme à
+  `geography_rules.md`, mais apparaît dans la lettre elle-même ; à décider.
+- Une erreur de `claude -p` n'est pas relancée (vue une fois sur 12 appels).
+- Phases suivantes : bot Telegram et table `applications` (migration à
+  valider avant Neon), soumetteurs HelloWork et jobup en `dry_run`, suivi
+  Outlook par Graph.

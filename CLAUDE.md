@@ -41,7 +41,7 @@ jamais réinventées.
 - Toujours `.venv/Scripts/python.exe`, jamais le Python global (`chromadb` et
   `mistralai` ont des dépendances `opentelemetry` incompatibles).
 - Tests hors ligne (Postgres jetable via `pgserver` ou `TEST_DATABASE_URL`) :
-  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference; do .venv/Scripts/python.exe tests/test_$t.py; done`
+  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate; do .venv/Scripts/python.exe tests/test_$t.py; done`
   Ne pas lancer en routine `test_generation.py` (lit Neon, appelle Mistral) ni
   `test_llm_retry_live.py` (consomme du quota).
 - `DATABASE_URL` pointe sur la **vraie base** (Neon). `scraper.run`,

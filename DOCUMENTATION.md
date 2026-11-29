@@ -752,6 +752,68 @@ le jeton collé est vérifié par `GET /owner` avant d'être gardé, puis déblo
 le tri et le détail de l'analyse (points forts, écarts, incertains). Sans
 lui, seuls les compteurs sont visibles et le tiroir le dit.
 
+### 5.7 `apply/` — le dossier de candidature (phase 1, local)
+
+Phase 1 de la candidature semi-automatique (`docs/prompts/candidature-semi-auto.md`,
+ADR-015, ADR-016) : préparer le **dossier** d'une offre, rien de plus. Rien
+n'est envoyé, la base est lue en transaction `READ ONLY`, le résultat reste
+dans `applications/<job_id>/` (hors git).
+
+```
+python -m apply.prepare --job-id N
+  portes : offre active, zone rhone_alpes ou suisse_romande, score >= 80,
+           pas jugée « pas intéressante », pas d'injection (safety.py),
+           langue fr ou en, offre encore en ligne (offer_page.py)
+  generate.py : claude -p isolé → JSON contraint par schéma
+                → contrôle du dossier (check.py) → 1 relance au plus
+  render.py   : Jinja2 → HTML → PDF (Edge via Playwright)
+  → cv.pdf, lettre.pdf, lettre.txt, dossier.json, trace.json, notif.md
+```
+
+| Module | Rôle |
+|---|---|
+| `offer_page.py` | Offre encore en ligne ? Canal de candidature (HelloWork, jobup natif, site employeur et ATS, e-mail écrit dans l'offre, LinkedIn). Requête HTTP simple, pas de navigateur. |
+| `safety.py` | Motifs d'injection et demandes de pièces sensibles (passeport, IBAN…) dans l'offre ; langue de l'offre. 0 alerte sur les 1 199 offres en base (mesuré). |
+| `profile.py` | Vues dérivées du profil : faits utilisables, notions et gaps à part, faits **affirmés** (phrases niées retirées : « pas de LangChain » ne vaut pas compétence), compétences tagguées « maîtrisé ». |
+| `identity.py` | `scoring/profile/identity.yaml` (hors git, modèle : `apply/identity.example.yaml`) : coordonnées, dates, diplômes, chunks de chaque expérience. Jamais envoyé au modèle. |
+| `check.py` | Contrôle déterministe d'un texte : nombre, outil, notion, niveau (« avancé » seulement si le profil le dit), langue, diplôme, certification, mobilité en zone France. |
+| `generate.py` | Prompt, schéma JSON, appel `claude -p`, contrôle de chaque champ. |
+| `render.py` + `templates/` | Gabarit calqué sur les CV 2026 : une colonne, texte réel, lisible par un ATS. |
+
+**Pourquoi le modèle ne rend pas de HTML.** Il remplit un schéma : bandeau,
+profil, points clés, puces d'expérience et de projet **chacune liée à son
+chunk**, lignes de compétences, lettre, citation de l'entreprise. Les
+coordonnées, dates, diplômes et certifications viennent d'`identity.yaml`.
+Le modèle ne peut donc pas se tromper d'adresse ni inventer un diplôme dans
+l'en-tête, et chaque puce se vérifie contre une source précise.
+
+**Le contrôle** (`check_dossier`) refuse :
+- un nombre absent du profil, et pour une puce un nombre absent de **son**
+  chunk ;
+- un outil non affirmé (une notion est signalée comme telle) ;
+- un niveau non affirmé, une langue, un diplôme ou une certification absents
+  du profil ;
+- la mobilité en zone France ;
+- une citation d'entreprise qui n'est pas mot pour mot dans l'offre ;
+- une lettre hors 250-400 mots ou pas dans la langue de l'offre ;
+- une formule creuse ;
+- une ligne de compétences « langues » ou « certifications », et une
+  signature dans la formule finale (le gabarit affiche et signe déjà).
+
+Les problèmes repartent au modèle une fois ; au second échec,
+`GenerationError` et `echec.json`, jamais de correction silencieuse.
+
+**Isolation de `claude -p`** (ADR-016) : dossier temporaire vide, aucun outil
+(`--tools ""`), `--strict-mcp-config`, pas de session enregistrée, pas de
+commande slash. Une consigne cachée dans une offre ne peut changer que du
+texte, que le contrôle relit ensuite.
+
+**PDF.** Les puces sont en ligne, jamais en position absolue : Chromium
+peint les éléments positionnés en dernier, et le texte extrait (ce que lit
+un ATS) mettait alors toutes les listes en fin de document. Sous Windows,
+Edge imprime le PDF : le headless shell embarqué par Playwright plante sur
+le PC du candidat (données ICU manquantes).
+
 ## 6. Règles métier critiques
 
 Ces règles viennent de `CLAUDE.md` et **conditionnent tout le pipeline** —
@@ -874,6 +936,10 @@ au pire que l'offre en cours.
 | `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, archivage (offre, verdict et analyse conservés ; réactivation par `upsert_job`, `mark_seen`, `refresh_job`), import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
 | `tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
 | `tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
+| `tests/test_apply_offer_page.py` | Offre en ligne ou expirée et canal, sur des extraits de pages réelles (`tests/fixtures/offer_pages/`) : HelloWork, jobup natif et externe, e-mail de candidature dans l'offre |
+| `tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
+| `tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
+| `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, aucun propriétaire sans `OWNER_TOKEN` |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
@@ -1046,7 +1112,10 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate; do .venv/Scripts/python.exe tests/test_$t.py; done
+
+# Préparer le dossier de candidature d'une offre (local : CV, lettre, notif.md)
+.venv/Scripts/python.exe -m apply.prepare --job-id 8081
 
 # Docker (mode full, local)
 docker compose up -d
