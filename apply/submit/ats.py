@@ -249,6 +249,21 @@ def same_value(kind: str, got: str, expected: str) -> bool:
     return squash(got) == squash(expected)
 
 
+def server_answer(response) -> str:
+    """« POST /applications → 422 : <start of the text> »: what the site
+    said, for the trace. Only the visible text, cut short."""
+    from urllib.parse import urlsplit
+
+    text = ""
+    try:
+        if "html" in (response.headers.get("content-type") or "") or "json" in (response.headers.get("content-type") or ""):
+            raw = response.text()
+            text = re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", raw, flags=re.S))
+    except Exception as exc:     # body gone (redirect, navigation): the status alone still says something
+        text = f"(corps illisible : {type(exc).__name__})"
+    return f"POST {urlsplit(response.url).path} → {response.status}" + (f" : {text.strip()[:240]}" if text.strip() else "")
+
+
 def after_fill(page) -> str | None:
     """What a filled page shows that stops the run, before any click: an
     anti-robot check, a sign-in that appears once the email is typed
@@ -451,14 +466,27 @@ class AtsSubmitter:
                     return result("a_completer", "ni « Suivant » ni bouton d'envoi trouvé sur la page")
                 if dry_run:
                     return result("essai", f"rempli sur {step} étape(s), bouton « {final.text} » non cliqué")
+                # The site's own answer to the sending click (status, short
+                # text): an empty form after the click is otherwise unreadable.
+                site = registrable(page.url)
+                posts: list = []
+                page.on("response", lambda r: posts.append(r) if r.request.method == "POST"
+                        and registrable(r.url) == site else None)
                 self._clicked = True
                 page.locator(f'[data-ja-btn="{final.key}"]').click()
                 try:
                     page.wait_for_load_state("domcontentloaded", timeout=20000)
                 except PlaywrightTimeout:
                     logger.info("ats : pas de nouveau chargement après « %s »", final.text)
-                page.wait_for_timeout(4000)
-                body = page.inner_text("body")
+                body = ""
+                for _ in range(8):     # up to ~16 s: some sites show the confirmation late
+                    page.wait_for_timeout(2000)
+                    body = page.inner_text("body")
+                    if CONFIRMATION_RE.search(body):
+                        break
+                answered = [server_answer(r) for r in posts]
+                for a in answered:
+                    logger.info("ats : réponse du site à l'envoi : %s", a)
                 shot = capture(page, "apres-envoi")
                 if (m := CONFIRMATION_RE.search(body)):
                     return result("envoyee", "page de confirmation détectée",
@@ -468,7 +496,9 @@ class AtsSubmitter:
                     return result("a_completer", "le site a refusé le formulaire (rien n'est parti) : "
                                                  + " | ".join(errors))
                 return result("incertain", f"clic sur « {final.text} » sans confirmation lisible : vérifier sur "
-                                           "le site ou dans les mails")
+                                           "le site ou dans les mails"
+                              + (" ; réponse du site : " + " | ".join(answered) if answered
+                                 else " ; aucune requête d'envoi vue"))
         return result("a_completer", f"plus de {MAX_STEPS} étapes : formulaire laissé au candidat")
 
     def _reach_form(self, context, page):
