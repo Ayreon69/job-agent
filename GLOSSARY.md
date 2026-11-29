@@ -198,12 +198,15 @@ voir `DOCUMENTATION.md`.
   `a_completer`, `erreur`, `ignoree`.
 - **À compléter** (`a_completer`) — le soumetteur s'arrête et le candidat
   finit lui-même, dossier prêt et lien fourni : LinkedIn, compte
-  obligatoire, CAPTCHA, contrôle anti-robot, question hors profil.
-- **Question hors profil** — un champ de formulaire dont la réponse n'est ni
-  dans le profil ni dans les réponses déjà données. Elle est posée sur
-  Telegram.
+  obligatoire, CAPTCHA, contrôle anti-robot, champ obligatoire inconnu.
+- **Question hors profil** — une question de formulaire dont la réponse n'est
+  ni dans les réponses déjà données ni appuyée par une citation vérifiée du
+  profil. Issue `questions` : rien n'est envoyé, le statut reste `validee`,
+  elle est posée sur Telegram et le soumetteur reprend une fois tout répondu.
 - **Réponse** (`answers`) — ce que le candidat a répondu à une question hors
-  profil, réutilisé ensuite. À distinguer de la **réponse du recruteur**
+  profil, gardée sur la candidature et dans la **mémoire commune**
+  (`scoring/profile/answers.yaml`, hors git) pour la même question sur
+  d'autres offres. À distinguer de la **réponse du recruteur**
   (`response` : `aucune`, `automatique`, `entretien`, `test`, `refus`,
   `offre`).
 - **Relance** — un mail unique à J+7, canal email seulement, s'il n'y a eu

@@ -3696,3 +3696,28 @@ son compte existant (aucun compte créé par l'agent).
 - Secret CI `JOB_AGENT_PROFILE` à rafraîchir (profil modifié).
 - Soumetteurs suivants : jobup / ATS externes (mapping LLM), email.
 
+
+## Session 31 — soumetteur jobup, questions du formulaire (2026-11-29)
+
+Choix de l'utilisateur : jobup puis ATS générique ; réponses du modèle
+seulement avec citation contrôlée, sinon question sur Telegram ; mémoire
+commune des réponses ; essai jusqu'à la page de relecture ; reprise
+automatique après la dernière réponse.
+
+**Fait (détail en DOCUMENTATION §5.9) :**
+- Secret CI `JOB_AGENT_PROFILE` rafraîchi (4 fichiers du profil) ; dossier
+  local qui parlait du conjoint supprimé.
+- Mesure des canaux : parmi les offres retenues, 9 HelloWork, 6 jobup
+  natives, 5 ATS externes tous différents, LinkedIn surtout hors site.
+- `apply/submit/jobup.py` : formulaire lu depuis sa propre description
+  (état de la page), identité et permis venus du compte et comparés,
+  code postal selon la zone, essai jusqu'à la relecture.
+- `apply/submit/answers.py` : candidat → mémoire → modèle cité et contrôlé
+  (situation personnelle jamais tranchée par le modèle, « Oui » soumis à
+  `apply/check.py`) → Telegram. Issue `questions`, événements
+  `questions_posees` / `reponse_candidat`, reprise du soumetteur.
+- Tests : fixture jobup synthétique, réponses, boucle bot questions → reprise.
+
+**Pas fait :**
+- Soumetteur ATS générique (mapping des champs par `claude -p`).
+- jobup en réel : après lecture des captures d'essai.

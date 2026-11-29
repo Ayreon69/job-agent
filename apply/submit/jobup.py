@@ -149,6 +149,11 @@ class JobupSubmitter:
             try:
                 page.wait_for_selector('[data-cy="firstname-input"], #user-nav-login-link', timeout=20000)
             except PlaywrightTimeout:
+                if CONFIRMATION.search(page.inner_text("body")):
+                    # jobup's own record, not a proof of ours: the candidate checks and marks it.
+                    capture(page, "deja-envoyee")
+                    return result("a_completer", "jobup indique une candidature déjà envoyée pour cette offre "
+                                                 "depuis ce compte : vérifier, puis « Marquer comme envoyée »")
                 capture(page, "sans-formulaire")
                 return result("a_completer", "formulaire jobup introuvable (offre fermée ou page changée)")
             if page.locator("#user-nav-login-link").count() or page.get_by_text("Continuer sans compte").count():
