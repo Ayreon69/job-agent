@@ -101,6 +101,22 @@ def digits(phone: str) -> str:
     return d[-9:]   # national part: +33 6… and 06… compare equal
 
 
+def _remove_documents(page, items, limit: int = 5) -> int:
+    """Delete the documents `items` matches, one at a time (the list
+    re-renders after each deletion); returns how many were removed."""
+    removed = 0
+    while removed < limit and (n := items.count()):
+        items.first.locator('button[id^="delete-document-"]').click()
+        for _ in range(20):
+            if items.count() < n:
+                break
+            page.wait_for_timeout(250)
+        else:
+            raise RuntimeError(f"jobup : document non supprimé après le clic ({n} restant(s))")
+        removed += 1
+    return removed
+
+
 class JobupSubmitter:
     name = "jobup"
 
@@ -227,10 +243,15 @@ class JobupSubmitter:
                                         "garde le CV du compte : " + (kept.first.inner_text() if kept.count() else "?")
                                         + ")"))
             else:
+                # The CV section's own input has no id: #cv-upload-input, despite its
+                # name, is the cover letter's (session 31, a CV sent as a letter).
                 section = page.locator('[data-cy="document-section-cv"]')
-                for button in section.locator('button[id^="delete-document-"]').all():
-                    button.click()
-                page.locator("#cv-upload-input").set_input_files(
+                ours = page.locator('[data-cy="file-list-item"]').filter(
+                    has=page.locator('[data-cy="file-name"]', has_text=cv_name))
+                removed = _remove_documents(page, section.locator('[data-cy="file-list-item"]'))
+                removed += _remove_documents(page, ours)   # left by an earlier failed run
+                logger.info("jobup : %d document(s) retiré(s) avant le téléversement du CV", removed)
+                section.locator('input[type="file"]').set_input_files(
                     {"name": cv_name, "mimeType": "application/pdf", "buffer": application.cv_pdf.read_bytes()})
                 try:
                     section.get_by_text(cv_name).wait_for(timeout=30000)
@@ -238,6 +259,10 @@ class JobupSubmitter:
                     capture(page, "cv-non-pris")
                     return result("a_completer", "le CV ciblé n'a pas été pris en compte par jobup : rien n'a été "
                                                  "envoyé")
+                if ours.count() != 1:
+                    capture(page, "cv-en-double")
+                    return result("a_completer", f"le CV ciblé apparaît {ours.count()} fois dans le formulaire "
+                                                 "(attendu : une fois, section CV) : rien n'a été envoyé")
                 filled.append(FieldFill("CV", cv_name, "dossier:cv.pdf (téléversé)"))
             capture(page, "rempli")
 
