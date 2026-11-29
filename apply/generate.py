@@ -245,7 +245,9 @@ def check_dossier(raw: dict, offer: dict, profile: Profile, identity: Identity, 
     affirmed = profile.affirmed_text
     id_numbers = identity.numbers_text(today)
     base = dict(affirmed=affirmed, notions=profile.notions_text, mastered=profile.mastered_text, zone=zone)
-    general = CheckContext(allowed_numbers=allowed_numbers(affirmed, id_numbers), **base)
+    # A digit inside the company's name (« Unit8 ») is a name, not a claim.
+    company = offer.get("company") or ""
+    general = CheckContext(allowed_numbers=allowed_numbers(affirmed, id_numbers, company), **base)
     issues: list[Issue] = []
 
     for name in ("headline", "summary"):
@@ -279,7 +281,7 @@ def check_dossier(raw: dict, offer: dict, profile: Profile, identity: Identity, 
     if quote and not quote_in_offer(quote, offer_text):
         issues.append(Issue("citation", quote[:80], "company_fact"))
         quote = ""
-    letter_ctx = CheckContext(allowed_numbers=allowed_numbers(affirmed, id_numbers, quote, offer["title"]), **base)
+    letter_ctx = CheckContext(allowed_numbers=allowed_numbers(affirmed, id_numbers, company, quote, offer["title"]), **base)
     letter = raw["letter"]
     for i, part in enumerate([letter["subject"], letter["greeting"], *letter["paragraphs"], letter["closing"]]):
         issues += check_text(part, f"lettre partie {i + 1}", letter_ctx)

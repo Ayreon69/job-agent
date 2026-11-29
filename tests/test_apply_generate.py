@@ -78,6 +78,14 @@ def test_number_from_another_chunk_is_refused() -> None:
     assert "nombre:12" in issues_of(raw)
 
 
+def test_digit_in_company_name_is_not_a_claim() -> None:
+    raw = copy.deepcopy(GOOD)
+    raw["letter"]["paragraphs"][0] = raw["letter"]["paragraphs"][0].replace("Vous concevez", "Chez Unit8, vous concevez")
+    offer = dict(OFFER, company="Unit8")
+    assert check_dossier(raw, offer, PROFILE, IDENT, "rhone_alpes", "fr", TODAY) == []
+    assert any(i.value == "8" for i in check_dossier(raw, OFFER, PROFILE, IDENT, "rhone_alpes", "fr", TODAY))
+
+
 def test_wrong_chunk_for_job_is_refused() -> None:
     raw = copy.deepcopy(GOOD)
     raw["experience"][0]["bullets"][0]["chunk_id"] = "achievements::projet_un"
