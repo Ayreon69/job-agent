@@ -58,7 +58,7 @@ logger = logging.getLogger(__name__)
 MAX_STEPS = 6
 EXCLUDED_HOSTS = ("linkedin.com", "lnkd.in", "hellowork.com", "jobup.ch")   # never here: dedicated or forbidden
 IDENTITY_SOURCES = ("prenom", "nom", "nom_complet", "email", "telephone", "adresse", "ville", "code_postal", "pays",
-                    "linkedin", "github", "portfolio")
+                    "linkedin", "github", "portfolio", "date_naissance")
 # Where the offer was found, as forms spell the site.
 FOUND_ON = {"jobup": ["JobUp", "jobup.ch", "Jobup.ch"], "linkedin": ["LinkedIn"], "hellowork": ["HelloWork", "Hellowork"]}
 SOURCES = (*IDENTITY_SOURCES, "provenance", "cv", "lettre_pdf", "lettre_texte", "question", "consentement_obligatoire",
@@ -97,7 +97,7 @@ d'un candidat. Tu ne donnes JAMAIS de valeur : pour chaque champ (key), une sour
 
 Sources :
 - prenom, nom, nom_complet, email, telephone, adresse (rue, code postal et ville sur une ligne), \
-ville, code_postal, pays, linkedin, github, portfolio : coordonnées du candidat ;
+ville, code_postal, pays, linkedin, github, portfolio, date_naissance : coordonnées du candidat ;
 - provenance : où le candidat a trouvé l'offre (« Où avez-vous trouvé cette offre ? », « Comment avez-vous connu ce poste ? ») ;
 - cv : champ fichier qui attend le CV ;
 - lettre_pdf : champ fichier qui attend la lettre de motivation ;
@@ -159,7 +159,8 @@ def identity_values(identity: Identity, first: str, last: str, email: str, phone
             "telephone": [phone], "adresse": [address["line"]] if address.get("line") else [],
             "ville": [address["city"]] if address.get("city") else [], "code_postal": [zip_.group(0)] if zip_ else [],
             "pays": COUNTRIES.get(zone, []), "linkedin": link("linkedin"), "github": link("github"),
-            "portfolio": link("portfolio"), "provenance": FOUND_ON.get(found_on or "", [])}
+            "portfolio": link("portfolio"), "provenance": FOUND_ON.get(found_on or "", []),
+            "date_naissance": [str(b)] if (b := identity.data.get("birth_date")) else []}
 
 
 @dataclass
@@ -184,7 +185,7 @@ def _question_of(f: FormField) -> Question:
 
 
 def plan_page(fields: list[FormField], mapping: dict[str, str], values: dict[str, list[str]],
-              files: dict[str, dict], letter: str) -> PagePlan:
+              files: dict[str, dict], letter: str, zone: str = "suisse_romande") -> PagePlan:
     """Pure: what to do with each field, from the model's mapping checked
     here. Nothing the model said becomes a value."""
     plan = PagePlan()
@@ -217,6 +218,8 @@ def plan_page(fields: list[FormField], mapping: dict[str, str], values: dict[str
                 value = next((m for c in candidates if (m := match_option(f.options, c))), None)
             else:
                 value = candidates[0] if candidates else None
+                if value is not None and source == "date_naissance":
+                    value = date_for(f, value, zone)
             if value is not None:
                 plan.actions.append(Action(f, source, value, f"profil:{source}"))
             elif f.required:
@@ -244,6 +247,23 @@ def same_value(kind: str, got: str, expected: str) -> bool:
         return re.sub(r"\D", "", got)[-9:] == re.sub(r"\D", "", expected)[-9:]
     squash = lambda s: re.sub(r"\s+", " ", str(s)).strip()
     return squash(got) == squash(expected)
+
+
+def date_for(f: FormField, iso: str, zone: str) -> str:
+    """A date (AAAA-MM-JJ) as the field asks for it: a date picker takes
+    ISO; else the format its label shows (jj.mm.aaaa, JJ/MM/AAAA,
+    MM/DD/YYYY…); else the zone's habit (Switzerland: dots)."""
+    y, m, d = iso.split("-")
+    if f.kind == "date":
+        return iso
+    label = f.label.lower()
+    if re.search(r"mm[./-]dd[./-]yyyy", label):
+        return f"{m}/{d}/{y}"
+    if re.search(r"(aaaa|yyyy)[./-]mm[./-](jj|dd)", label):
+        return iso
+    shown = re.search(r"(jj|dd)([./-])mm\2(aaaa|yyyy)", label)
+    sep = shown.group(2) if shown else ("." if zone == "suisse_romande" else "/")
+    return f"{d}{sep}{m}{sep}{y}"
 
 
 def answer_value(f: FormField, answer: str) -> tuple[object, str | None]:
@@ -354,7 +374,7 @@ class AtsSubmitter:
                                                  "utilisé par le soumetteur")
                 seen += [f"{f.label or f.name} ({f.kind}{', obligatoire' if f.required else ''})" for f in fields]
                 mapping = map_fields(fields, offer, runner)
-                plan = plan_page(fields, mapping, values, files, letter)
+                plan = plan_page(fields, mapping, values, files, letter, application.zone)
                 logger.info("ats : étape %d, %d champ(s), %d à remplir, %d question(s), %d laissé(s)", step,
                             len(fields), len(plan.actions), len(plan.questions), len(plan.skipped))
                 if plan.blockers:

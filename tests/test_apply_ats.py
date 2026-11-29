@@ -102,6 +102,17 @@ def test_pure() -> None:
     plan2 = plan_page([F("x", "file", "Lettre de recommandation", True)], {"x": "ignorer"}, values, files, "")
     check("plan : fichier obligatoire non reconnu → bloquant", plan2.blockers,
           ["fichier obligatoire non reconnu : « Lettre de recommandation »"])
+    dob = [F("d1", "text", "Date de naissance (jj.mm.aaaa)", True), F("d2", "date", "Date of birth", True),
+           F("d3", "text", "Date de naissance JJ/MM/AAAA", True), F("d4", "text", "Birth date (MM/DD/YYYY)", True),
+           F("d5", "text", "Geburtsdatum", True)]
+    plan4 = plan_page(dob, {f.key: "date_naissance" for f in dob}, values, files, "")
+    check("date de naissance : au format du champ, sinon celui de la zone (Suisse : points)",
+          [(a.value, a.origin) for a in plan4.actions],
+          [("01.01.1990", "profil:date_naissance"), ("1990-01-01", "profil:date_naissance"),
+           ("01/01/1990", "profil:date_naissance"), ("01/01/1990", "profil:date_naissance"),
+           ("01.01.1990", "profil:date_naissance")])
+    check("date de naissance : en France, barres par défaut",
+          plan_page([dob[4]], {"d5": "date_naissance"}, values, files, "", "france").actions[0].value, "01/01/1990")
 
 
 def test_answers(tmp: Path) -> None:
