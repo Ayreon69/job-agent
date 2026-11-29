@@ -249,6 +249,22 @@ def same_value(kind: str, got: str, expected: str) -> bool:
     return squash(got) == squash(expected)
 
 
+def after_fill(page) -> str | None:
+    """What a filled page shows that stops the run, before any click: an
+    anti-robot check, a sign-in that appears once the email is typed
+    (« adresse déjà enregistrée, veuillez vous identifier »), or a value
+    the site refuses. Session 31, seen on a real site."""
+    if (mark := captcha_in(page.content())):
+        return f"contrôle anti-robot ({mark}) : jamais contourné"
+    if page.locator("input[type=password]:visible").count():
+        errors = visible_errors(page)
+        return ("le site demande une connexion une fois l'email saisi (compte existant ?) : jamais utilisée par "
+                "le soumetteur" + (" ; " + " | ".join(errors) if errors else ""))
+    if (errors := visible_errors(page)):
+        return "le site refuse une valeur : " + " | ".join(errors)
+    return None
+
+
 def date_for(f: FormField, iso: str, zone: str) -> str:
     """A date (AAAA-MM-JJ) as the field asks for it: a date picker takes
     ISO; else the format its label shows (jj.mm.aaaa, JJ/MM/AAAA,
@@ -413,6 +429,8 @@ class AtsSubmitter:
                     filled.append(FieldFill(label[:300], str(shown), a.origin))
                 page.wait_for_timeout(1000)
                 capture(page, f"etape-{step}-rempli")
+                if (why := after_fill(page)):
+                    return result("a_completer", why)
                 buttons = read_buttons(page)
                 nxt, final = next_button(buttons), final_button(buttons)
                 if nxt and (nxt.in_form or not final):

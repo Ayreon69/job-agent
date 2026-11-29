@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Candidature — Exemple SA</title></head>
+<body>
+<!-- Synthetic form (session 31): once the email is typed, the site says the address has an
+     account and shows a sign-in block, as seen on a real site. No real data. -->
+<h1>Data Analyst (H/F)</h1>
+<form id="apply" onsubmit="event.preventDefault(); document.body.innerHTML = '<h1>Merci pour votre candidature !</h1>';">
+  <label for="first">Prénom *</label><input id="first" name="first_name" type="text" required>
+  <label for="last">Nom *</label><input id="last" name="last_name" type="text" required>
+  <label for="mail">E-mail *</label><input id="mail" name="email" type="email" required
+    oninput="document.getElementById('known').style.display = this.value ? 'block' : 'none'">
+  <div id="known" style="display:none">
+    <p class="error">Cette adresse e-mail est déjà enregistrée dans le système.</p>
+    <label for="user">Nom d'utilisateur</label><input id="user" type="text">
+    <label for="pwd">Mot de passe</label><input id="pwd" type="password">
+  </div>
+  <button type="submit">Envoyer ma candidature</button>
+</form>
+</body></html>

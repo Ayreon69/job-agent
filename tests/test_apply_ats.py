@@ -27,6 +27,7 @@ from apply.submit.ats import (
 from apply.submit.base import Candidate, SubmissionInput
 from apply.submit.browser import profile_dir
 from apply.submit.form import FormField, match_option
+from apply.submit.hellowork import captcha_in
 from apply.submit.run import mode_key, submit_mode
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "ats_apply"
@@ -230,6 +231,13 @@ def test_browser(tmp: Path) -> None:
     r = run(tmp, "connexion.html", dry_run=True)
     check("page de connexion : à compléter, aucun compte utilisé", (r.outcome, "connexion" in r.reason),
           ("a_completer", True))
+    for dry in (True, False):
+        r = run(tmp, "compte_existant.html", dry_run=dry)
+        check(f"connexion apparue après l'email ({'essai' if dry else 'réel'}) : à compléter, rien cliqué",
+              (r.outcome, "connexion une fois l'email saisi" in r.reason, "déjà enregistrée" in r.reason),
+              ("a_completer", True, True))
+    check("anti-robot FriendlyCaptcha reconnu", captcha_in('<div class="frc-captcha" data-sitekey="x"></div>'),
+          "frc-captcha")
 
 
 def main() -> None:
