@@ -1,16 +1,23 @@
-"""Prepare the application dossier of one offer: CV, letter, trace.
+"""Prepare the application dossier of one offer, or of every eligible one.
 
     .venv/Scripts/python.exe -m apply.prepare --job-id 1234 [--model sonnet --effort medium]
+    .venv/Scripts/python.exe -m apply.prepare --pending [--limit 5]
 
-Phase 1 of the semi-automatic application (docs/prompts/candidature-semi-auto.md):
-everything stays local. The database is read in a READ ONLY transaction,
-nothing is sent anywhere, and the dossier lands in `applications/<job_id>/`
-(outside git): cv.pdf, lettre.pdf, lettre.txt, dossier.json, trace.json and
-notif.md, the text a Telegram notification will carry in phase 2.
+Runs on the candidate's PC (ADR-016). Nothing is sent anywhere: the dossier
+lands in `applications/<job_id>/` (outside git) — cv.pdf, lettre.pdf,
+lettre.txt, dossier.json, trace.json, notif.md — and its row in the
+`applications` table becomes en_attente, waiting for the candidate's
+validation (ADR-015). `jobs` and `analyses` are read in a READ ONLY
+transaction; the only table written is `applications` (standing agreement
+of 2026-11-29). `--local` skips that write (trials).
 
 Gates, before any generation (each refusal says why):
   - offer active, analysed, zone rhone_alpes or suisse_romande, not judged
     « pas_interessante », score >= --min-score (80 by default);
+  - no candidature already decided for this offer (validee, envoyee,
+    a_completer, ignoree — --force to redo the dossier, never an envoyee);
+  - no live candidature to the same post on another offer (same company
+    and title, whatever the source);
   - no injection pattern and no request for sensitive documents in the offer;
   - offer in French or English (German is out of profile);
   - offer still online: an expired offer costs no generation. « inconnue »
@@ -20,6 +27,7 @@ Gates, before any generation (each refusal says why):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import sys
@@ -29,12 +37,15 @@ from pathlib import Path
 
 from psycopg.rows import dict_row
 
-from apply.generate import GenerationError, generate
+from apply.generate import GenerationError, GenerationResult, generate
 from apply.identity import load_identity
 from apply.offer_page import OfferPageStatus, check_offer
 from apply.profile import load_profile
 from apply.render import html_to_pdf, letter_text, render_html
 from apply.safety import offer_language, scan_offer
+from storage.applications import (
+    dedup_key, find_duplicate, get_application, jobs_without_application, save_failure, save_prepared,
+)
 from storage.db import connect
 
 logger = logging.getLogger("apply.prepare")
@@ -43,13 +54,16 @@ ROOT = Path(__file__).resolve().parent.parent
 APPLICATIONS_DIR = ROOT / "applications"
 ZONES = ("rhone_alpes", "suisse_romande")
 MIN_SCORE = 80
+# Already decided by the candidate or by a submitter: a new dossier only on --force.
+DECIDED = ("validee", "a_completer", "ignoree")
 
 
 class Refused(RuntimeError):
     """The offer does not go to generation; the message says why."""
 
 
-def load_offer(job_id: int) -> tuple[dict, dict]:
+def load_offer(job_id: int) -> tuple[dict, dict, dict | None]:
+    """The offer, its analysis and its candidature row, read only."""
     with connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         with conn.cursor(row_factory=dict_row) as cur:
@@ -58,11 +72,17 @@ def load_offer(job_id: int) -> tuple[dict, dict]:
             job = cur.fetchone()
             cur.execute("SELECT matches, gaps, uncertain_flags FROM analyses WHERE job_id = %s", (job_id,))
             analysis = cur.fetchone()
+        current = get_application(conn, job_id)
+        duplicate = None
+        if job is not None:
+            duplicate = find_duplicate(conn, job_id, dedup_key(job["company"], job["title"], job_id))
     if job is None:
         raise Refused(f"offre {job_id} introuvable")
     if analysis is None:
         raise Refused(f"offre {job_id} sans analyse en base")
-    return job, analysis
+    if duplicate is not None:
+        raise Refused(f"même poste déjà en candidature : offre {duplicate['job_id']} ({duplicate['status']})")
+    return job, analysis, current
 
 
 def gate(job: dict, min_score: int) -> str:
@@ -84,7 +104,8 @@ def gate(job: dict, min_score: int) -> str:
     return lang
 
 
-def notification(job: dict, analysis: dict, page: OfferPageStatus, result, pages: dict[str, int]) -> str:
+def notification(job: dict, analysis: dict, page: OfferPageStatus, result: GenerationResult,
+                 pages: dict[str, int]) -> str:
     fact = result.dossier["company_fact"]
     lines = [
         f"# {job['title']} — {job['company'] or 'entreprise non précisée'}",
@@ -112,13 +133,28 @@ def notification(job: dict, analysis: dict, page: OfferPageStatus, result, pages
     return "\n".join(lines) + "\n"
 
 
-def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, today: date) -> Path:
-    out = APPLICATIONS_DIR / str(job_id)
-    if (out / "dossier.json").exists() and not force:
-        raise Refused(f"dossier déjà préparé : {out} (--force pour le refaire)")
+def files_hash(*paths: Path) -> str:
+    """Fingerprint of the PDFs: a validation holds for these exact files."""
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
-    job, analysis = load_offer(job_id)
+
+def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, today: date,
+            record: bool = True) -> Path:
+    out = APPLICATIONS_DIR / str(job_id)
+    job, analysis, current = load_offer(job_id)
+    if current is not None and current["status"] == "envoyee":
+        raise Refused("candidature déjà envoyée : le dossier n'est jamais remplacé")
+    if current is not None and current["status"] in DECIDED and not force:
+        raise Refused(f"candidature au statut {current['status']} (--force pour refaire le dossier)")
+    if current is not None and current["status"] == "en_attente" and not force:
+        raise Refused("dossier déjà prêt, en attente de validation (--force pour le refaire)")
+    if current is None and (out / "dossier.json").exists() and not force:
+        raise Refused(f"dossier local déjà préparé : {out} (--force pour le refaire)")
     lang = gate(job, min_score)
+    key = dedup_key(job["company"], job["title"], job_id)
     logger.info("Offre %d « %s » (%s), zone %s, langue %s", job_id, job["title"], job["company"],
                 job["geography_zone"], lang)
 
@@ -133,10 +169,14 @@ def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, t
         result = generate(job, analysis, profile, identity, zone, lang, today, model=model, effort=effort)
     except GenerationError as e:
         out.mkdir(parents=True, exist_ok=True)
+        issues = [asdict(i) for i in e.issues]
         (out / "echec.json").write_text(json.dumps(
-            {"job_id": job_id, "error": str(e), "issues": [asdict(i) for i in e.issues], "model": model,
-             "effort": effort, "at": datetime.now(timezone.utc).isoformat()}, ensure_ascii=False, indent=2),
-            encoding="utf-8")
+            {"job_id": job_id, "error": str(e), "issues": issues, "model": model, "effort": effort,
+             "at": datetime.now(timezone.utc).isoformat()}, ensure_ascii=False, indent=2), encoding="utf-8")
+        if record:
+            with connect() as conn:
+                status = save_failure(conn, job_id, key=key, error=str(e), issues=issues, model=model)
+            logger.info("Candidature %d : %s", job_id, status)
         raise
 
     out.mkdir(parents=True, exist_ok=True)
@@ -145,12 +185,14 @@ def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, t
     letter_html = render_html("letter", result.dossier, identity, zone, lang, company, today)
     printed = html_to_pdf([(cv_html, out / "cv.pdf"), (letter_html, out / "lettre.pdf")])
     pages = {"cv": printed[out / "cv.pdf"], "lettre": printed[out / "lettre.pdf"]}
-    (out / "lettre.txt").write_text(letter_text(result.dossier, identity, zone, lang, company, today),
-                                    encoding="utf-8")
+    text = letter_text(result.dossier, identity, zone, lang, company, today)
+    notif = notification(job, analysis, page, result, pages)
+    fingerprint = files_hash(out / "cv.pdf", out / "lettre.pdf")
+    (out / "lettre.txt").write_text(text, encoding="utf-8")
     meta = {
         "job_id": job_id, "title": job["title"], "company": job["company"], "url": job["url"],
         "source": job["source"], "zone": zone, "lang": lang, "score": job["score"],
-        "status": "brouillon", "prepared_at": datetime.now(timezone.utc).isoformat(),
+        "prepared_at": datetime.now(timezone.utc).isoformat(), "files_hash": fingerprint,
         "model": model, "effort": effort, "page": asdict(page), "pages": pages,
     }
     (out / "dossier.json").write_text(json.dumps({"meta": meta, "dossier": result.dossier}, ensure_ascii=False,
@@ -161,32 +203,61 @@ def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, t
          "injection_suspected": result.injection_suspected,
          "injection_note": result.dossier.get("injection_note", "")}, ensure_ascii=False, indent=2),
         encoding="utf-8")
-    (out / "notif.md").write_text(notification(job, analysis, page, result, pages), encoding="utf-8")
+    (out / "notif.md").write_text(notif, encoding="utf-8")
     (out / "echec.json").unlink(missing_ok=True)
+    if record:
+        with connect() as conn:
+            status = save_prepared(conn, job_id, key=key, channel=page.channel, destination=page.destination,
+                                   ats=page.ats, lang=lang, files_hash=fingerprint, cv_html=cv_html,
+                                   letter_html=letter_html, letter_text=text, notif_markdown=notif,
+                                   dossier=result.dossier, model=f"{model}/{effort}")
+        logger.info("Candidature %d : %s (à valider)", job_id, status)
     logger.info("Dossier prêt : %s", out)
     return out
 
 
+def pending(limit: int | None, min_score: int) -> list[int]:
+    with connect() as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        ids = jobs_without_application(conn, zones=ZONES, min_score=min_score)
+    return ids[:limit] if limit else ids
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Prépare CV et lettre d'une offre (local, rien n'est envoyé).")
-    parser.add_argument("--job-id", type=int, required=True)
+    parser = argparse.ArgumentParser(description="Prépare CV et lettre (rien n'est envoyé ; la candidature "
+                                                 "attend une validation).")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--job-id", type=int)
+    target.add_argument("--pending", action="store_true", help="toutes les offres éligibles sans candidature")
+    parser.add_argument("--limit", type=int, help="avec --pending : nombre maximal d'offres")
     parser.add_argument("--model", default="sonnet")
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--min-score", type=int, default=MIN_SCORE)
-    parser.add_argument("--force", action="store_true", help="refaire un dossier déjà préparé")
+    parser.add_argument("--force", action="store_true", help="refaire un dossier déjà préparé ou décidé")
+    parser.add_argument("--local", action="store_true", help="fichiers seulement, rien écrit en base")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    try:
-        out = prepare(args.job_id, args.model, args.effort, args.min_score, args.force, date.today())
-    except Refused as e:
-        logger.error("Offre %d refusée : %s", args.job_id, e)
-        sys.exit(2)
-    except GenerationError as e:
-        logger.error("Génération échouée : %s", e)
-        for issue in e.issues:
-            logger.error("  %s", issue)
-        sys.exit(1)
-    print(out)
+
+    ids = [args.job_id] if args.job_id else pending(args.limit, args.min_score)
+    if args.pending:
+        logger.info("%d offre(s) éligible(s) sans candidature : %s", len(ids), ids)
+    outcome: dict[str, list[int]] = {"pret": [], "refusee": [], "echec": []}
+    for job_id in ids:
+        try:
+            prepare(job_id, args.model, args.effort, args.min_score, args.force, date.today(),
+                    record=not args.local)
+            outcome["pret"].append(job_id)
+        except Refused as e:
+            logger.error("Offre %d refusée : %s", job_id, e)
+            outcome["refusee"].append(job_id)
+        except GenerationError as e:
+            logger.error("Offre %d : génération échouée : %s", job_id, e)
+            for issue in e.issues:
+                logger.error("  %s", issue)
+            outcome["echec"].append(job_id)
+    logger.info("Bilan : %s", {k: v for k, v in outcome.items() if v})
+    if args.job_id and not outcome["pret"]:
+        sys.exit(2 if outcome["refusee"] else 1)
 
 
 if __name__ == "__main__":
