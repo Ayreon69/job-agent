@@ -45,7 +45,7 @@ jamais réinventées.
 - Toujours `.venv/Scripts/python.exe`, jamais le Python global (`chromadb` et
   `mistralai` ont des dépendances `opentelemetry` incompatibles).
 - Tests hors ligne (Postgres jetable via `pgserver` ou `TEST_DATABASE_URL`) :
-  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare; do .venv/Scripts/python.exe tests/test_$t.py; done`
+  `for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot; do .venv/Scripts/python.exe tests/test_$t.py; done`
   Ne pas lancer en routine `test_generation.py` (lit Neon, appelle Mistral) ni
   `test_llm_retry_live.py` (consomme du quota).
 - `DATABASE_URL` pointe sur la **vraie base** (Neon). `scraper.run`,
@@ -59,6 +59,9 @@ jamais réinventées.
 - CV et lettre : `claude -p` sur le PC du candidat, sans outils ni MCP, depuis
   un dossier vide (ADR-016). Jamais dans la CI : le dépôt et ses logs sont
   publics.
+- Bot Telegram : sur le PC, lancé par la tâche Windows « job-agent bot
+  Telegram » (§5.8 de DOCUMENTATION). Un seul bot à la fois (verrou) : pour
+  le lancer en console, arrêter d'abord la tâche.
 - `api/main.py` importe torch/chromadb **dans** les handlers : ne pas les
   remonter en tête de fichier (ADR-008, mémoire Render).
 

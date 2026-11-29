@@ -3620,3 +3620,42 @@ navigateur sur base jetable.
   migré, la fusion peut donc se faire sans casser l'API déployée.
 - Phase 3 (bot Telegram, ✅/❌, planification), phase 4 (soumetteurs en
   `dry_run`), phase 5 (suivi Outlook par Graph).
+
+## Session 29 — candidature semi-automatique, phase 3 : bot Telegram (2026-11-29)
+
+Choix de l'utilisateur : bot **sur le PC** en long polling (pas de VPS, rien
+sur Render), lancé par une **tâche Windows**, lot quotidien automatique,
+**PDF joints** à la notif (en connaissance de cause : les chats de bot ne
+sont pas chiffrés de bout en bout).
+
+**Fait (détail en DOCUMENTATION §5.8) :**
+- `bot/` : client Telegram minimal (httpx), notification avec CV et lettre,
+  ✅ en deux temps lié à l'empreinte, ❌, `/recap`, `/preparer`, lot de 10 h
+  (5 dossiers au plus, rattrapé si le PC s'allume tard), récap de 19 h.
+- Seul `TELEGRAM_CHAT_ID` est écouté ; jeton jamais journalisé (logger
+  httpx forcé à WARNING) ; notif seulement si les PDF du disque sont la
+  version en base ; Neon lu seulement au démarrage, après un lot et sur
+  action (le tier gratuit facture le temps éveillé).
+- `--limit` compte désormais les dossiers produits : les offres écartées
+  avant génération (expirées, dossier local existant) ne bloquent plus le
+  lot. Lot réutilisable (`run_batch`).
+- Bug trouvé par les tests et corrigé : un `/preparer` après un lot fini
+  mais pas encore relevé écrasait ce lot, dont les dossiers n'étaient pas
+  notifiés.
+- Tâche Windows « job-agent bot Telegram » (à l'ouverture de session,
+  délai 1 min, relance 3 fois) et verrou contre deux instances.
+- `tests/test_bot.py` (26 cas, hors ligne).
+
+**Essai réel :** bot relié (`bot.setup`, message d'essai reçu). Premier lot :
+4 dossiers prêts (8196, 8031, 7858, 7854), 8 offres écartées sans appel au
+modèle (6 expirées, 2 dossiers locaux de la phase 1), 1 échec (7682,
+`claude -p` code 1 sans message, l'erreur transitoire déjà vue). Les 4
+notifs reçues ; 7854 validée depuis Telegram par l'utilisateur, confirmée
+en base (`telegram`, empreinte identique aux PDF reçus).
+
+**Pas fait :**
+- Une erreur transitoire de `claude -p` n'est toujours pas relancée, et une
+  ligne `erreur` sort de `--pending` : 7682 attend un `--job-id` manuel.
+- `APPROVAL_MODE=opt_out` : pas codé (demande un ADR, canal par canal).
+- Messages « ✅ Envoyé » / « ⚠️ À compléter » : avec les soumetteurs (phase 4).
+- Prochaine étape : phase 4, soumetteur HelloWork en `dry_run`.

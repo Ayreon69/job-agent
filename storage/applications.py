@@ -22,7 +22,7 @@ without approved_at, no envoyee without a proof.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -227,6 +227,49 @@ def mark_sent(conn: psycopg.Connection, job_id: int, *, via: str, proof_note: st
             (sent_at, Jsonb(proof), _event("envoi_manuel", via=via, statut_precedent=current["status"],
                                            envoye_le=sent_at.isoformat()), job_id),
         ).fetchone()
+
+
+def record_event(conn: psycopg.Connection, job_id: int, name: str, **fields: Any) -> None:
+    """Append an event that changes no status (a notification sent...)."""
+    conn.execute("UPDATE applications SET trace = trace || %s, updated_at = now() WHERE job_id = %s",
+                 (_event(name, **fields), job_id))
+
+
+def to_notify(conn: psycopg.Connection) -> list[dict]:
+    """en_attente dossiers not yet sent to Telegram in their current version:
+    a regenerated dossier (new files_hash) is notified again. With what the
+    message shows: the offer, its strengths and gaps."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            """
+            SELECT a.job_id, a.files_hash, a.channel, a.destination, a.ats, a.dossier, a.notes,
+                   j.title, j.company, j.location, j.url, j.score, j.geography_zone,
+                   an.matches, an.gaps
+            FROM applications a JOIN jobs j ON j.id = a.job_id LEFT JOIN analyses an ON an.job_id = a.job_id
+            WHERE a.status = 'en_attente' AND a.files_hash IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a.trace) e
+                              WHERE e->>'event' = 'notif_telegram' AND e->>'files_hash' = a.files_hash)
+            ORDER BY j.score DESC NULLS LAST, a.job_id
+            """
+        ).fetchall()
+
+
+def counts_by_status(conn: psycopg.Connection) -> dict[str, int]:
+    """For the daily recap: candidatures per statut, plus recruiter answers
+    received and follow-ups planned."""
+    rows = conn.execute("SELECT status, count(*) FROM applications GROUP BY status").fetchall()
+    counts = {status: n for status, n in rows}
+    counts["reponses"] = conn.execute("SELECT count(*) FROM applications WHERE response <> 'aucune'").fetchone()[0]
+    counts["relances"] = conn.execute(
+        "SELECT count(*) FROM applications WHERE followup_at IS NOT NULL AND followup_at > now() "
+        "AND status = 'envoyee' AND response = 'aucune'").fetchone()[0]
+    # "Today" is the candidate's day; its bounds computed here, not in SQL
+    # (the time zone database of a server is not guaranteed).
+    start = datetime.combine(datetime.now(CANDIDATE_TZ).date(), time(0), tzinfo=CANDIDATE_TZ)
+    counts["envoyees_jour"] = conn.execute(
+        "SELECT count(*) FROM applications WHERE status = 'envoyee' AND submitted_at >= %s AND submitted_at < %s",
+        (start, start + timedelta(days=1))).fetchone()[0]
+    return counts
 
 
 LIST_COLUMNS = (

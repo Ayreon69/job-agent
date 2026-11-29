@@ -216,36 +216,26 @@ def prepare(job_id: int, model: str, effort: str, min_score: int, force: bool, t
     return out
 
 
-def pending(limit: int | None, min_score: int) -> list[int]:
+def pending(min_score: int) -> list[int]:
+    """Every eligible offer without a candidature, best score first."""
     with connect() as conn:
         conn.execute("SET TRANSACTION READ ONLY")
-        ids = jobs_without_application(conn, zones=ZONES, min_score=min_score)
-    return ids[:limit] if limit else ids
+        return jobs_without_application(conn, zones=ZONES, min_score=min_score)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Prépare CV et lettre (rien n'est envoyé ; la candidature "
-                                                 "attend une validation).")
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--job-id", type=int)
-    target.add_argument("--pending", action="store_true", help="toutes les offres éligibles sans candidature")
-    parser.add_argument("--limit", type=int, help="avec --pending : nombre maximal d'offres")
-    parser.add_argument("--model", default="sonnet")
-    parser.add_argument("--effort", default="medium")
-    parser.add_argument("--min-score", type=int, default=MIN_SCORE)
-    parser.add_argument("--force", action="store_true", help="refaire un dossier déjà préparé ou décidé")
-    parser.add_argument("--local", action="store_true", help="fichiers seulement, rien écrit en base")
-    args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-
-    ids = [args.job_id] if args.job_id else pending(args.limit, args.min_score)
-    if args.pending:
-        logger.info("%d offre(s) éligible(s) sans candidature : %s", len(ids), ids)
+def run_batch(ids: list[int], *, model: str, effort: str, min_score: int, force: bool, today: date,
+              record: bool = True, limit: int | None = None) -> dict[str, list[int]]:
+    """Prepare the dossiers of `ids` in order. `limit` counts the dossiers
+    made, not the offers tried: an offer refused at the gate (expired, local
+    folder, duplicate) costs no model call and must not eat a place, or the
+    same refused offers would fill every daily batch. A failed generation
+    does count: it costs a call."""
     outcome: dict[str, list[int]] = {"pret": [], "refusee": [], "echec": []}
     for job_id in ids:
+        if limit and len(outcome["pret"]) + len(outcome["echec"]) >= limit:
+            break
         try:
-            prepare(job_id, args.model, args.effort, args.min_score, args.force, date.today(),
-                    record=not args.local)
+            prepare(job_id, model, effort, min_score, force, today, record=record)
             outcome["pret"].append(job_id)
         except Refused as e:
             logger.error("Offre %d refusée : %s", job_id, e)
@@ -256,6 +246,30 @@ def main() -> None:
                 logger.error("  %s", issue)
             outcome["echec"].append(job_id)
     logger.info("Bilan : %s", {k: v for k, v in outcome.items() if v})
+    return outcome
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Prépare CV et lettre (rien n'est envoyé ; la candidature "
+                                                 "attend une validation).")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--job-id", type=int)
+    target.add_argument("--pending", action="store_true", help="toutes les offres éligibles sans candidature")
+    parser.add_argument("--limit", type=int, help="avec --pending : nombre maximal de dossiers produits "
+                        "(les offres refusées avant génération ne comptent pas)")
+    parser.add_argument("--model", default="sonnet")
+    parser.add_argument("--effort", default="medium")
+    parser.add_argument("--min-score", type=int, default=MIN_SCORE)
+    parser.add_argument("--force", action="store_true", help="refaire un dossier déjà préparé ou décidé")
+    parser.add_argument("--local", action="store_true", help="fichiers seulement, rien écrit en base")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    ids = [args.job_id] if args.job_id else pending(args.min_score)
+    if args.pending:
+        logger.info("%d offre(s) éligible(s) sans candidature : %s", len(ids), ids)
+    outcome = run_batch(ids, model=args.model, effort=args.effort, min_score=args.min_score, force=args.force,
+                        today=date.today(), record=not args.local, limit=args.limit if args.pending else None)
     if args.job_id and not outcome["pret"]:
         sys.exit(2 if outcome["refusee"] else 1)
 
