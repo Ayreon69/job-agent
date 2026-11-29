@@ -137,8 +137,9 @@ voir `DOCUMENTATION.md`.
 - **Analyse structurée** (`StructuredAnalysis`) — matches/gaps/flags
   recopiés **en Python** depuis le `ScoringResult`, jamais réextraits du
   markdown (ADR-004).
-- **Trace** — journal JSON des décisions d'un agent. Trois niveaux :
-  orchestrateur, scoring, génération. Stockées dans `analyses`.
+- **Trace** — journal JSON des décisions d'un agent. Quatre niveaux :
+  orchestrateur, scoring, génération (stockées dans `analyses`) et
+  soumission (`applications.trace` : champs vus, valeurs remplies, captures).
 - **Batch** — un passage de l'orchestrateur sur toute la file `nouveau`,
   triée par rang de priorité puis par ordre d'arrivée.
 
@@ -156,6 +157,51 @@ voir `DOCUMENTATION.md`.
   verdicts (AUC stricte, seuils, désaccords). Lecture seule.
 - **Rejeu** (`scoring.eval.replay`) — le code de scoring actuel relancé sur
   des offres déjà jugées, sans rien écrire, pour mesurer un avant/après.
+
+## Candidature
+
+- **Candidature** (`applications`, une ligne par offre) — l'acte de postuler
+  à une offre : dossier, validation, envoi, réponse. À ne pas confondre avec
+  l'**analyse de candidature**, le texte que seul le candidat lit.
+- **Dossier** — le CV et la lettre générés pour une offre, plus les réponses
+  aux questions du formulaire. Rangé dans `applications/<job_id>/`, hors git.
+- **Contrôle du dossier** — vérification déterministe, après génération, que
+  chaque outil, compétence, diplôme, chiffre et langue cité figure dans le
+  profil. Échec : une nouvelle génération, puis un échec explicite.
+- **Validation** (`approved_at`, `approved_via`) — le geste humain explicite
+  qui autorise l'envoi d'une candidature : `telegram` (✅), `dashboard`
+  (bouton « Postuler ») ou `opt_out` (validation permanente, activée canal
+  par canal, jamais par défaut). **Un verdict n'est pas une validation**
+  (ADR-015).
+- **Canal** (`channel`) — par où passe la candidature : formulaire de la
+  source (`hellowork`, `jobup`), `email`, ATS, ou `linkedin`.
+- **ATS** (`ats`) — le logiciel de recrutement d'un employeur
+  (SmartRecruiters, Workable, SuccessFactors…), vers lequel renvoie le bouton
+  « Postuler » d'une offre.
+- **Soumetteur** — le module qui envoie une candidature sur un canal
+  (`can_handle`, `submit`). Démarre toujours en **`dry_run`** : il remplit,
+  capture, et n'envoie pas.
+- **Preuve** (`proof`) — page de confirmation et capture, ou identifiant du
+  mail envoyé. Sans preuve, pas de statut `envoyee`.
+- **Statut de candidature** — toujours qualifié ainsi, car « statut » seul
+  reste celui de l'offre : `brouillon`, `en_attente`, `validee`, `envoyee`,
+  `a_completer`, `erreur`, `ignoree`.
+- **À compléter** (`a_completer`) — le soumetteur s'arrête et le candidat
+  finit lui-même, dossier prêt et lien fourni : LinkedIn, compte
+  obligatoire, CAPTCHA, contrôle anti-robot, question hors profil.
+- **Question hors profil** — un champ de formulaire dont la réponse n'est ni
+  dans le profil ni dans les réponses déjà données. Elle est posée sur
+  Telegram.
+- **Réponse** (`answers`) — ce que le candidat a répondu à une question hors
+  profil, réutilisé ensuite. À distinguer de la **réponse du recruteur**
+  (`response` : `aucune`, `automatique`, `entretien`, `test`, `refus`,
+  `offre`).
+- **Relance** — un mail unique à J+7, canal email seulement, s'il n'y a eu
+  aucune réponse. Il passe lui aussi par une validation.
+- **Plafond quotidien** — le nombre maximal de candidatures envoyées par jour
+  (défaut 10).
+- **Injection** — un texte d'offre qui s'adresse au modèle (« ignore tes
+  instructions… »). Elle est signalée et la candidature est bloquée.
 
 ## Accès et déploiement
 
@@ -205,4 +251,10 @@ dans le code ou la doc) quand on touche la zone concernée.
    écrite. Effet non mesuré (aucun rejeu).
 6. **« active »** : non archivée (`archived_at` nul) ou vue récemment ?
    L'alerte de la vue Sélection (absente depuis 3 jours) et l'archivage
-   (30 jours) utilisent deux seuils différents sur la même notion.
+   (30 jours) utilisent deux seuils différents sur la même notion. La
+   Phase 0 (session 27) ajoute un troisième sens : *en ligne* chez la
+   source. 24 offres HelloWork sur 39 étaient actives en base mais expirées
+   sur le site, qui sert la page expirée en HTTP 200.
+7. **« valider »** : *valider une candidature* (le geste de l'ADR-015) et le
+   statut d'offre `a_valider_geographie` (vérifier une zone inconnue) n'ont
+   rien en commun. Toujours préciser l'objet.

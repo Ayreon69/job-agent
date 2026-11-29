@@ -2,8 +2,8 @@ name: Scrape and score job offers
 
 # Runs the existing pipeline as-is (no new decision logic here): scraper
 # (session 1) -> stale-offer cleanup -> orchestrator batch mode (session 5).
-# Never submits a candidacy — see CLAUDE.md "Ce que l'agent ne doit jamais
-# faire".
+# Never submits a candidacy and never handles application data: the repo is
+# public, so are these logs (CLAUDE.md, ADR-015, ADR-016).
 #
 # Direct Python execution rather than the session-7 Docker image: GitHub's
 # hosted runners already give a clean Python 3.11 environment per job, so

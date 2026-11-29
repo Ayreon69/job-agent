@@ -107,7 +107,7 @@ app = FastAPI(
     title="job-agent API",
     description=(
         "Wraps the existing scoring -> generation orchestrator (sessions 3-5) over HTTP. "
-        "Never submits a candidacy automatically — see CLAUDE.md."
+        "Never submits a candidacy: nothing is sent without an explicit human approval (ADR-015)."
     ),
     version="0.2.0",
     lifespan=lifespan,

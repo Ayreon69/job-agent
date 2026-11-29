@@ -38,3 +38,5 @@ Modèle : [`000-modele.md`](000-modele.md).
 | [011](011-ancrage-des-matches.md) | Ancrage lexical des matches | Acceptée |
 | [012](012-preference-re-classement.md) | La préférence re-classe sans filtrer, réentraînée à chaque run | Acceptée, pas déployée |
 | [013](013-web-search-desactive.md) | Recherche web sur l'entreprise désactivée | Acceptée |
+| [015](015-validation-par-geste-explicite.md) | Une candidature ne part que sur un geste humain explicite | Acceptée |
+| [016](016-generation-par-claude-code.md) | CV et lettre générés par Claude Code non interactif, sur le PC | Acceptée |

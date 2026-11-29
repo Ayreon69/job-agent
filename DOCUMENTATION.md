@@ -33,9 +33,10 @@ Agent de recherche d'emploi automatisé, avec un double objectif assumé dès le
 départ (voir `CLAUDE.md`) :
 
 1. **Outil fonctionnel** : scraper des offres réelles, les scorer par rapport à
-   un profil candidat, générer une analyse de candidature honnête, sans jamais
-   soumettre quoi que ce soit automatiquement — la validation humaine reste
-   obligatoire avant toute action externe.
+   un profil candidat, générer une analyse de candidature honnête, puis
+   préparer la candidature (CV et lettre ciblés). Rien ne part vers un
+   système externe sans un geste humain explicite et tracé sur l'offre
+   (ADR-015).
 2. **Vecteur d'apprentissage** : chaque brique (RAG, agents LLM, orchestration,
    API, Docker, CI/CD) est un objectif pédagogique en soi, pas seulement un
    moyen. C'est pourquoi le projet évite délibérément les frameworks lourds
@@ -642,7 +643,8 @@ Points clés :
 Voir §4 pour les 3 décisions. Point notable : `orchestrator/agent.py` ne
 contient **aucun code qui envoie ou soumet quoi que ce soit à un système
 externe** — il s'arrête après avoir produit le markdown et mis à jour le
-statut en base (règle CLAUDE.md non négociable).
+statut en base. L'envoi d'une candidature relève d'un autre module, et
+seulement après validation (ADR-015).
 
 `orchestrator/run.py` est le point d'entrée CLI, avec un mode offre unique
 (`--offer-id N`) et un mode batch (toutes les offres `nouveau`), plus un
@@ -775,10 +777,14 @@ elles ne sont jamais réinventées ailleurs dans le code :
   explicitement "maîtrisé" de "notions seulement" ; `_validate_items`
   filtre les sorties LLM malformées ; le prompt de génération interdit
   explicitement d'inventer une compétence absente des matches fournis.
-- **Jamais de soumission automatique de candidature** : aucun module du
-  projet n'envoie quoi que ce soit à un système externe. Le pipeline
-  s'arrête à la production de l'analyse markdown + statut en base ; la
-  validation humaine est le seul chemin vers une action externe.
+- **Validation par geste explicite** (session 27, ADR-015) : rien ne part
+  vers un système externe sans un geste humain enregistré sur l'offre (✅
+  Telegram ou bouton « Postuler »). Un verdict n'est pas une validation.
+  Tout soumetteur démarre en `dry_run`, `envoyee` exige une preuve, et un
+  CAPTCHA ou un contrôle anti-robot donne `a_completer`, sans contournement.
+  Aucun soumetteur n'existe encore : le pipeline s'arrête à l'analyse.
+- **CV et lettre sans mobilité en France** : contrairement à l'analyse, ils
+  n'en parlent pas du tout, pas même en négation.
 
 ## 7. Déploiement
 

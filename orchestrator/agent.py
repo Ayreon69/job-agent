@@ -30,10 +30,10 @@ OrchestratorTrace for audit. The analysis and the three traces are stored in
 the same transaction as the final status (storage/db.py's analyses table):
 an offer marked "analyse" always has its analysis in the database.
 
-Hard rule (CLAUDE.md): the orchestrator NEVER submits a candidacy
-automatically. It stops after producing the analysis; human validation is a
-mandatory checkpoint before any external action (sending, applying, etc.).
-This module has no code path that sends anything anywhere.
+Hard rule (CLAUDE.md, ADR-015): nothing is sent to an external system
+without an explicit, recorded human approval of that offer. The orchestrator
+stops after producing the analysis; this module has no code path that sends
+anything anywhere.
 """
 
 from __future__ import annotations
