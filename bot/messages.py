@@ -141,8 +141,30 @@ def submission(report, url: str) -> str:
     if r.outcome == "incertain":
         return (f"⚠️ <b>Envoi incertain</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}\n\n"
                 "Vérifie sur le site ou dans tes mails avant toute action : elle ne sera pas renvoyée automatiquement.")
+    if r.outcome == "questions":
+        return (f"❓ <b>{len(r.questions)} question(s)</b> pour {title} ({_e(report.submitter)}) : le profil ne "
+                "permet pas d'y répondre. Réponds ci-dessous ; je reprends la candidature dès que tout est "
+                "répondu (rien n'a été envoyé). Tes réponses resservent pour les mêmes questions ailleurs.")
     question = f"\n\n❓ {_e(r.question)}" if r.question else ""
     return f"✋ <b>À compléter</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}{question}\n\n{manual}"
+
+
+def answer_callback(job_id: int, question_index: int, option_index: int) -> str:
+    return f"r:{job_id}:{question_index}:{option_index}"
+
+
+def parse_answer_callback(data: str) -> tuple[int, int, int] | None:
+    parts = (data or "").split(":")
+    if len(parts) != 4 or parts[0] != "r" or not all(p.isdigit() for p in parts[1:]):
+        return None
+    return int(parts[1]), int(parts[2]), int(parts[3])
+
+
+def question_message(job_id: int, title: str, index: int, question: dict) -> tuple[str, dict]:
+    """One question of a submitter (rule 8), its options as buttons."""
+    text = f"❓ <b>{_e(title)}</b>, question {index + 1} :\n« {_e(question['question'])} »"
+    return text, {"inline_keyboard": [[{"text": o, "callback_data": answer_callback(job_id, index, i)}
+                                       for i, o in enumerate(question["options"])]]}
 
 
 def recap(counts: dict[str, int], batch: dict[str, list[int]] | None) -> str:
