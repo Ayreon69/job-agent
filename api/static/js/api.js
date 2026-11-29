@@ -39,3 +39,22 @@ export const fetchHealth = () => request("GET", "/health").catch(() => null);
 export const postVerdict = (id, verdict) => request("POST", `/offers/${id}/verdict`, { verdict });
 // Whether `token` (default: the stored one) is the owner's.
 export const fetchOwner = (token) => request("GET", "/owner", undefined, token).then((r) => r.owner).catch(() => false);
+
+// Candidatures (owner only, ADR-015). Approving sends back the files_hash of
+// the dossier shown: the API refuses (409) if it was regenerated since.
+export const fetchApplications = () => request("GET", "/applications");
+export const fetchApplication = (id) => request("GET", `/applications/${id}`);
+export const postApprove = (id, filesHash) => request("POST", `/applications/${id}/approve`, { files_hash: filesHash });
+export const postIgnore = (id) => request("POST", `/applications/${id}/ignore`);
+// The CV / letter as HTML, fetched with the token (an <iframe src> could not
+// send it) and shown through srcdoc.
+export async function fetchApplicationDoc(id, doc) {
+  const token = ownerToken();
+  const res = await fetch(`/applications/${id}/${doc}.html`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    const err = new Error(`GET ${doc}.html -> ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.text();
+}

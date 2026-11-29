@@ -12,10 +12,11 @@ import * as offres from "./views/offres.js";
 import * as trier from "./views/trier.js";
 import * as selection from "./views/selection.js";
 import * as coulisses from "./views/coulisses.js";
+import * as candidatures from "./views/candidatures.js";
 
-const VIEWS = { brief, offres, trier, selection, coulisses };
-const PATHS = { "": "brief", offres: "offres", trier: "trier", selection: "selection", coulisses: "coulisses" };
-const TITLES = { brief: "Brief", offres: "Offres", trier: "Trier", selection: "Sélection", coulisses: "Coulisses" };
+const VIEWS = { brief, offres, trier, selection, candidatures, coulisses };
+const PATHS = { "": "brief", offres: "offres", trier: "trier", selection: "selection", candidatures: "candidatures", coulisses: "coulisses" };
+const TITLES = { brief: "Brief", offres: "Offres", trier: "Trier", selection: "Sélection", candidatures: "Candidatures", coulisses: "Coulisses" };
 
 let current = null;
 let currentParams = "";
@@ -55,6 +56,7 @@ const ctx = {
     const { route, params } = parseHash();
     setHash(buildHash(route, { ...params, offre: id }), replace || drawerOpenId() !== null);
   },
+  unlock: () => ownerAction(),
   updateBadge,
 };
 
@@ -175,6 +177,7 @@ const COMMANDS = [
   { label: "Aller aux offres", hint: "g o", icon: "i-list", run: () => ctx.go("offres") },
   { label: "Trier les offres en attente", hint: "g t", icon: "i-cards", run: () => ctx.go("trier") },
   { label: "Ouvrir ma sélection", hint: "g s", icon: "i-board", run: () => ctx.go("selection") },
+  { label: "Voir mes candidatures", hint: "g a", icon: "i-case", run: () => ctx.go("candidatures") },
   { label: "Voir les coulisses du pipeline", hint: "g c", icon: "i-flow", run: () => ctx.go("coulisses") },
   { label: "Offres à 80 et plus", hint: "", icon: "i-sparkle", run: () => ctx.go("offres", { min: 80 }) },
   { label: "Nouveautés depuis ma dernière visite", hint: "", icon: "i-clock", run: () => ctx.go("offres", { onlyNew: "1", sort: "score" }) },
@@ -305,6 +308,10 @@ function updateOwnerButton() {
   const b = $("#toggle-owner");
   b.setAttribute("aria-pressed", String(store.owner));
   b.title = store.owner ? "Mode propriétaire actif — cliquer pour verrouiller" : "Déverrouiller le mode propriétaire";
+  // Candidatures are personal: the tab only shows for the owner (the route
+  // itself answers a visitor with the unlock prompt).
+  $('.nav__link[data-route="candidatures"]').hidden = !store.owner;
+  moveInk();
 }
 
 function ownerAction() {
@@ -373,7 +380,7 @@ function onKeydown(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
 
   if (chord) {
-    const dest = { b: "brief", o: "offres", t: "trier", s: "selection", c: "coulisses" }[e.key];
+    const dest = { b: "brief", o: "offres", t: "trier", s: "selection", a: "candidatures", c: "coulisses" }[e.key];
     chord = null;
     if (dest) ctx.go(dest);
     return;
