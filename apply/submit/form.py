@@ -59,6 +59,7 @@ class FormField:
     name: str = ""
     maxlength: int | None = None
     multiple: bool = False
+    listbox: str = ""            # id of the suggestion list of an autocomplete field (address…)
 
     def describe(self) -> dict:
         """What the model sees: no value, no name attribute."""
@@ -167,6 +168,8 @@ READ_JS = r"""
       required: el.required || el.getAttribute('aria-required') === 'true',
       options: type === 'select' ? [...el.options].filter(o => o.value !== '' && !o.disabled).map(o => txt(o)) : [],
       name: el.name || el.id || '', maxlength: el.maxLength > 0 ? el.maxLength : null, multiple: !!el.multiple,
+      listbox: type === 'text' && el.getAttribute('role') === 'combobox'
+               && el.getAttribute('aria-autocomplete') === 'list' ? (el.getAttribute('aria-controls') || '') : '',
     });
   }
   for (const f of out) {
@@ -235,7 +238,8 @@ def read_fields(page, prefix: str = "f") -> tuple[list[FormField], bool]:
     fields = [FormField(key=f["key"], kind=f["kind"], label=clean_label(f["raw"]),
                         required=bool(f["required"]) or bool(STAR_RE.search(f["raw"] or "")),
                         options=[o for o in f["options"] if o], name=f.get("name") or "",
-                        maxlength=f.get("maxlength"), multiple=bool(f.get("multiple")))
+                        maxlength=f.get("maxlength"), multiple=bool(f.get("multiple")),
+                        listbox=f.get("listbox") or "")
               for f in data["fields"]]
     return fields, bool(data["password"])
 
@@ -310,8 +314,43 @@ def fill(page, f: FormField, value: str | bool | dict) -> str:
         loc.first.evaluate("""e => { e.dispatchEvent(new Event('change', {bubbles: true}));
             if (window.jQuery) { window.jQuery(e).trigger('chosen:updated').trigger('change.select2'); } }""")
         return loc.first.evaluate("e => e.selectedIndex >= 0 ? e.options[e.selectedIndex].text.trim() : ''")
+    if f.listbox:
+        return pick_suggestion(page, loc.first, f, value)
     loc.first.fill(value)
     return loc.first.input_value()
+
+
+def same_place(wanted: str, suggestion: str) -> bool:
+    """A suggestion is the candidate's address when it holds all its numbers
+    (house number, postcode): « 12 rue X, 1200 Ville » ↔ « Rue X 12, 1200
+    Ville, Suisse »."""
+    numbers = set(re.findall(r"\d+", wanted))
+    return bool(numbers) and numbers <= set(re.findall(r"\d+", suggestion))
+
+
+def pick_suggestion(page, box, f: FormField, value: str) -> str:
+    """An autocomplete field (address) keeps only a suggestion picked from
+    its list: typed text alone leaves the hidden fields (city, postcode)
+    empty and the site refuses the form (session 31, seen on a real site).
+    Types as a person would, picks the suggestion matching the address, and
+    fails when there is none: never sent with a typed-only value."""
+    box.click()
+    box.fill("")
+    box.press_sequentially(value, delay=40)
+    options = page.locator(f'[id="{f.listbox}"] [role=option]')
+    try:
+        options.first.wait_for(state="visible", timeout=8000)
+    except Exception as exc:
+        raise ValueError(f"« {f.label} » : aucune suggestion proposée pour l'adresse") from exc
+    texts = [t.strip() for t in options.all_inner_texts()]
+    i = next((i for i, t in enumerate(texts) if same_place(value, t)), None)
+    if i is None:
+        raise ValueError(f"« {f.label} » : aucune suggestion ne correspond à l'adresse ({' | '.join(texts[:3])})")
+    options.nth(i).click()
+    page.wait_for_timeout(1000)
+    got = box.input_value()
+    logger.info("« %s » : suggestion choisie « %s »", f.label[:40], got)
+    return got
 
 
 def decline_cookies(page) -> str | None:

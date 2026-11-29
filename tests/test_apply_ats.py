@@ -26,7 +26,7 @@ from apply.submit.ats import (
 )
 from apply.submit.base import Candidate, SubmissionInput
 from apply.submit.browser import profile_dir
-from apply.submit.form import FormField, match_option
+from apply.submit.form import FormField, match_option, same_place
 from apply.submit.hellowork import captcha_in
 from apply.submit.run import mode_key, submit_mode
 
@@ -157,7 +157,7 @@ def rules_runner(system: str, prompt: str, schema: dict, model: str, effort: str
              (r"^(importer un )?cv", "cv"), (r"lettre de motivation", "lettre_texte"), (r"^pays", "pays"),
              (r"je consens|politique de confidentialité", "consentement_obligatoire"),
              (r"futures opportunités", "consentement_obligatoire"),   # wrong on purpose: never ticked anyway
-             (r"fichiers supplémentaires", "ignorer")]
+             (r"fichiers supplémentaires", "ignorer"), (r"^adresse", "adresse")]
     out = []
     for f in fields:
         source = next((s for pat, s in rules if re.search(pat, f["libelle"], re.IGNORECASE)), "question")
@@ -166,11 +166,12 @@ def rules_runner(system: str, prompt: str, schema: dict, model: str, effort: str
 
 
 def run(tmp: Path, page: str, dry_run: bool, answers: dict[str, str] | None = None, mem: str = "m.yaml"):
-    folder = tmp / page.replace(".html", "")
+    page, _, query = page.partition("?")
+    folder = tmp / (page.replace(".html", "") + (f"_{query}" if query else ""))
     folder.mkdir(exist_ok=True)
     (folder / "cv.pdf").write_bytes(b"%PDF-1.4 cv")
     (folder / "lettre.pdf").write_bytes(b"%PDF-1.4 lettre")
-    app = SubmissionInput(job_id=1, url=(FIXTURES / page).as_uri(), title="Data Analyst", company="Exemple SA",
+    app = SubmissionInput(job_id=1, url=(FIXTURES / page).as_uri() + (f"?{query}" if query else ""), title="Data Analyst", company="Exemple SA",
                           cv_pdf=folder / "cv.pdf", letter_pdf=folder / "lettre.pdf",
                           letter_text="Lyon, le 1er décembre\n\nObjet : candidature\n\nMadame, Monsieur,\n\nTexte.",
                           candidate=CAND, captures_dir=folder / "captures", zone="suisse_romande",
@@ -236,6 +237,16 @@ def test_browser(tmp: Path) -> None:
         check(f"connexion apparue après l'email ({'essai' if dry else 'réel'}) : à compléter, rien cliqué",
               (r.outcome, "connexion une fois l'email saisi" in r.reason, "déjà enregistrée" in r.reason),
               ("a_completer", True, True))
+    r = run(tmp, "adresse.html", dry_run=False)
+    check("adresse à suggestions : la suggestion qui a les mêmes numéros est choisie, puis envoyee",
+          (r.outcome, {f.name: f.value for f in r.filled}.get("Adresse")),
+          ("envoyee", "Rue Exemple 1, 1200 Genève, Suisse"))
+    r = run(tmp, "adresse.html?aucune", dry_run=False)
+    check("adresse sans suggestion correspondante : à compléter, jamais envoyée tapée seule",
+          (r.outcome, "aucune suggestion ne correspond" in r.reason), ("a_completer", True))
+    check("même lieu : numéros de rue et postal", (same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 1, 1200 Genève"),
+                                                   same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 3, 1200 Genève")),
+          (True, False))
     check("anti-robot FriendlyCaptcha reconnu", captcha_in('<div class="frc-captcha" data-sitekey="x"></div>'),
           "frc-captcha")
 

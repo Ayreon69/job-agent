@@ -49,7 +49,7 @@ from apply.submit.answers import AnswerMemory, Question, answer_questions, norm,
 from apply.submit.base import FieldFill, SubmissionInput, SubmissionResult
 from apply.submit.form import (
     CHOICE_KINDS, CONFIRMATION_RE, TEXT_KINDS, FormField, apply_control, decline_cookies, fill, final_button,
-    match_option, next_button, read_buttons, read_fields, visible_errors,
+    match_option, next_button, read_buttons, read_fields, same_place, visible_errors,
 )
 from apply.submit.hellowork import captcha_in, cv_upload_name, letter_message
 
@@ -420,7 +420,9 @@ class AtsSubmitter:
                         continue
                     got = fill(page, a.field, a.value)
                     expected = a.value["name"] if isinstance(a.value, dict) else "coché" if a.value is True else a.value
-                    if a.field.kind != "file" and not same_value(a.field.kind, str(got), str(expected)):
+                    kept = (same_place(str(expected), str(got)) if a.field.listbox
+                            else same_value(a.field.kind, str(got), str(expected)))
+                    if a.field.kind != "file" and not kept:
                         capture(page, f"etape-{step}-valeur-refusee")
                         return result("a_completer", f"« {a.field.label} » n'a pas gardé la valeur attendue "
                                                      f"(lu : « {str(got)[:60]} »)")
