@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 BATCH_HOUR = 10   # after the 08:00 collection (GitHub Actions, often late)
 RECAP_HOUR = 19
+NOTIFY_EVERY = 300   # s: a dossier prepared outside the bot (CLI, dashboard) is sent within 5 min
 
 BatchRunner = Callable[[], dict[str, list[int]]]
 
@@ -94,6 +96,7 @@ class Bot:
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._batch: Future | None = None
         self._unsendable: set[tuple[int, str]] = set()
+        self._last_notify_check = time.monotonic()
 
     # -----------------------------------------------------------------
     # Notifications
@@ -101,6 +104,7 @@ class Bot:
 
     def notify_pending(self) -> int:
         """Send every dossier waiting for a decision; returns how many."""
+        self._last_notify_check = time.monotonic()
         with self.connect() as conn:
             rows = to_notify(conn)
         sent = 0
@@ -291,6 +295,8 @@ class Bot:
         self._collect_batch()
         self._collect_submissions()
         running = self._batch is not None
+        if not running and time.monotonic() - self._last_notify_check >= NOTIFY_EVERY:
+            self.notify_pending()
         if not running and now.hour >= BATCH_HOUR and self.state.last_batch != today:
             self.start_batch()
             running = True
