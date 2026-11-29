@@ -3547,9 +3547,11 @@ l'emploi actuel », « sans en être une implémentation certifiée »).
   le profil (hors git), chunk exclu du prompt, motif `vie_privee` dans le
   contrôle (test ajouté), index ChromaDB local reconstruit. Vérifié sur
   7416 : la lettre ne dit plus que le point logement, conforme à l'essai 1.
-- **À faire par l'utilisateur :** mettre à jour le secret CI
-  `JOB_AGENT_PROFILE` avec le profil modifié, sinon les analyses du batch
-  gardent l'ancienne règle suisse.
+- Secret CI `JOB_AGENT_PROFILE` mis à jour le 2026-11-29 (`gh secret set`,
+  valeur passée par l'entrée standard) : archive des 4 fichiers `.md` du
+  profil, vérifiée avant envoi (extraction identique, 43 chunks). Couvre
+  aussi la reformulation de la session 26. `identity.yaml` n'y est pas :
+  la CI n'en a pas besoin.
 
 **Pas fait :**
 - Une erreur de `claude -p` n'est pas relancée (vue une fois sur 12 appels).
