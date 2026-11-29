@@ -3731,7 +3731,10 @@ automatique après la dernière réponse.
 - Resoumission (choix de l'utilisateur : bouton 🔁 + `/soumettre`, arrêts
   avant envoi seulement) : `retry_blocker`, `reopen_for_retry`, événement
   `resoumission`, tests.
+- **Premier envoi réel jobup** (7230, par `/soumettre` = resoumission) :
+  CV ciblé dans la section CV (un seul exemplaire), lettre, réponses du
+  candidat ; confirmation lue (« Candidature envoyée »), statut `envoyee`
+  avec preuve et captures.
 
 **Pas fait :**
 - Soumetteur ATS générique (mapping des champs par `claude -p`).
-- Premier envoi réel jobup (7230, par resoumission) : pas encore fait.
