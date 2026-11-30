@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Data Analyst — Exemple SA</title>
+<style>#modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.4)} #modal.show{display:block}
+#modal .box{background:#fff;margin:80px auto;width:400px;padding:16px}</style></head>
+<body>
+<!-- Synthetic offer page (session 31): « Postuler » opens a modal asking for the e-mail only
+     (an account or a link sent by mail), as seen on a real site; the modal covers the button.
+     No real data. -->
+<h1>Data Analyst (H/F)</h1>
+<p>Une offre d'exemple.</p>
+<button type="button" onclick="document.getElementById('modal').classList.add('show')">Postuler maintenant</button>
+<div id="modal" role="dialog" tabindex="-1"><div class="box">
+  <p>Postuler maintenant</p>
+  <label for="m">E-mail</label><input id="m" name="email" type="email" placeholder="nom@exemple.test">
+  <button type="button">Postuler maintenant</button>
+</div></div>
+</body></html>
