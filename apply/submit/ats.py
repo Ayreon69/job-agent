@@ -264,6 +264,18 @@ def server_answer(response) -> str:
     return f"POST {urlsplit(response.url).path} → {response.status}" + (f" : {text.strip()[:240]}" if text.strip() else "")
 
 
+def open_dialog(page) -> str | None:
+    """The text of a visible modal window (role=dialog, outside cookie
+    banners), cut short; None when there is none."""
+    text = page.evaluate("""() => {
+      const banner = /cookie|consent|cky-|onetrust|didomi|usercentrics|axeptio|tarteaucitron/i;
+      const d = [...document.querySelectorAll('[role=dialog], dialog[open]')].find(e =>
+        (e.offsetParent || e.getClientRects().length) && !banner.test((e.id || '') + ' ' + (e.className || '')));
+      return d ? d.innerText.replace(/\\s+/g, ' ').trim() : null;
+    }""")
+    return text[:120] if text else None
+
+
 def form_accepted(posts: list, action: str):
     """The response to the form's own request (its action, not analytics)
     when the site accepted it (status below 400); None otherwise."""
@@ -540,6 +552,12 @@ class AtsSubmitter:
                 return page, "le site demande une connexion ou un compte : jamais créé ni utilisé par le soumetteur"
             if sum(f.kind in ("email", "file") or "mail" in f.label.lower() for f in fields) >= 1 and len(fields) >= 3:
                 return page, None
+            if (dialog := open_dialog(page)):
+                # « Postuler » opened a window that is not the form (e-mail
+                # only: an account or a link sent by mail). Never answered by
+                # the submitter; the button behind it is not clicked again.
+                return page, (f"« Postuler » ouvre une fenêtre sans le formulaire (« {dialog} ») : compte ou lien "
+                              "par mail, jamais fait par le soumetteur")
             control = apply_control(page)
             if control is None:
                 break

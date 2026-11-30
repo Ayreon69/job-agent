@@ -278,6 +278,9 @@ def test_browser(tmp: Path) -> None:
     check("même lieu : numéros de rue et postal", (same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 1, 1200 Genève"),
                                                    same_place("1 rue Exemple, 1200 Genève", "Rue Exemple 3, 1200 Genève")),
           (True, False))
+    r = run(tmp, "fenetre_email.html", dry_run=True)
+    check("« Postuler » ouvre une fenêtre qui ne demande que l'e-mail : à compléter, rien saisi, pas de second clic",
+          (r.outcome, "fenêtre sans le formulaire" in r.reason, r.filled), ("a_completer", True, []))
     server = serve_fixtures()
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
