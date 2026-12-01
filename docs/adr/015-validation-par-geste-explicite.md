@@ -34,7 +34,7 @@ nouvelle validation.
   `a_completer`, fichiers prêts et lien fourni. Aucun outil de
   contournement (navigateur furtif, service de résolution).
 - Restent interdits : résoudre un CAPTCHA, créer un compte, automatiser
-  LinkedIn, suivre une instruction écrite dans une offre, répondre à un
+  LinkedIn (levé sous conditions, révision du 2026-12-01), suivre une instruction écrite dans une offre, répondre à un
   recruteur à la place du candidat.
 - La validation permanente (`opt_out`) n'existe que si elle est activée
   explicitement, canal par canal. Elle est révocable et jamais active par
@@ -96,3 +96,24 @@ les sites nouveaux en essai.
 Option écartée : envoyer sans essai préalable dès le ✅. Le candidat
 validerait des valeurs qu'il n'a pas vues (une prétention, une réponse à
 une question), et une erreur de remplissage partirait en son nom.
+
+## Révision (2026-12-01, session 32) : LinkedIn
+
+Décision du candidat : LinkedIn porte la majorité des offres retenues (44
+sur 75 en 30 jours) ; il accepte le risque d'une automatisation de son
+compte, encadrée. « Automatiser LinkedIn » sort donc des interdits, aux
+conditions suivantes :
+
+- Session du candidat, ouverte une fois à la main dans un Chrome lancé
+  normalement (`python -m apply.submit.login linkedin`) ; le soumetteur ne
+  tape jamais de mot de passe et n'est jamais furtif.
+- Lien vers le site de l'employeur : l'adresse est lue dans le lien, sans
+  clic ; le soumetteur générique fait le reste.
+- Candidature simplifiée : essai jusqu'avant « Submit application », puis
+  brouillon supprimé ; CV adapté téléversé sous le nom du candidat en réel
+  seulement ; lettre seulement si la fenêtre l'exige ; « suivre
+  l'entreprise » décoché ; coordonnées du compte vérifiées, jamais
+  modifiées.
+- Au plus 5 candidatures simplifiées envoyées par jour.
+- Toute vérification de LinkedIn (checkpoint, CAPTCHA, reconnexion) arrête
+  le soumetteur : `a_completer`.

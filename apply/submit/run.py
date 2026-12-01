@@ -21,7 +21,7 @@ but a trace event):
   - no other candidature to the same post already sent (rule 5);
   - a submitter knows this channel;
   - real mode only: today's automatic sends are under SUBMIT_DAILY_CAP
-    (10 by default, rule 6).
+    (10 by default, rule 6), and LinkedIn Easy Apply under 5 a day.
 The database connection is not held while the browser works (Neon bills
 the time it stays awake).
 """
@@ -44,6 +44,7 @@ from apply.submit.base import Candidate, SubmissionInput, SubmissionResult, Subm
 from apply.submit.ats import AtsSubmitter
 from apply.submit.hellowork import HelloWorkSubmitter
 from apply.submit.jobup import JobupSubmitter
+from apply.submit.linkedin import EASY_APPLY_DAILY_CAP, LinkedInSubmitter
 from storage.applications import (
     get_application, record_event, record_submission, submissions_today, trial_passed,
 )
@@ -52,7 +53,7 @@ from storage.db import connect
 logger = logging.getLogger("apply.submit")
 
 # The generic submitter last: a channel's own submitter always wins.
-SUBMITTERS: list[Submitter] = [HelloWorkSubmitter(), JobupSubmitter(), AtsSubmitter()]
+SUBMITTERS: list[Submitter] = [HelloWorkSubmitter(), JobupSubmitter(), LinkedInSubmitter(), AtsSubmitter()]
 DEFAULT_DAILY_CAP = 10
 
 
@@ -162,6 +163,10 @@ def submit_application(job_id: int, *, trial: bool = False, force_dry_run: bool 
         report.dry_run = (trial or force_dry_run or report.trial_only or not trial_passed(app))
         if not report.dry_run and submissions_today(conn) >= daily_cap():
             return _refuse(conn, report, f"plafond de {daily_cap()} envois automatiques atteint aujourd'hui")
+        if (not report.dry_run and app["channel"] == "linkedin_easy_apply"
+                and submissions_today(conn, "linkedin_easy_apply") >= EASY_APPLY_DAILY_CAP):
+            return _refuse(conn, report, f"plafond de {EASY_APPLY_DAILY_CAP} candidatures simplifiées LinkedIn "
+                                         "atteint aujourd'hui : /soumettre demain")
         letter_text = (folder / "lettre.txt").read_text(encoding="utf-8")
 
     identity = identity or load_identity()

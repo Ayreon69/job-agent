@@ -950,7 +950,8 @@ candidat (`applications.trace`).
 | `form.py` | Lecture et remplissage d'un formulaire quelconque : champs marqués `data-ja-key`, boutons, erreurs visibles, cases stylées, listes cachées, adresses à suggestions. |
 | `answers.py` | Réponses aux questions d'un formulaire : candidat, mémoire commune, profil cité et contrôlé, sinon question sur Telegram. |
 | `browser.py` | Chrome installé, un profil par site dans `applications/.navigateur/<site>/` (hors git). |
-| `login.py` | `python -m apply.submit.login hellowork` : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
+| `login.py` | `python -m apply.submit.login hellowork` (ou `jobup`, `linkedin`) : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
+| `linkedin.py` | Offres LinkedIn (session 32) : lien employeur lu puis soumetteur ATS, ou candidature simplifiée pas à pas. |
 
 **Garde-fous, avant d'ouvrir un navigateur.** Candidature `validee`,
 fichiers identiques aux validés en base (`approved_hash`) et sur disque (un
@@ -1092,6 +1093,23 @@ part dans un fil à part ; le compte rendu (valeurs, sources, issue) et les
 captures arrivent dans le chat. `/soumettre <offre>` lance un dossier validé
 sur le dashboard : essai puis 📨, ou envoi direct si un essai a déjà réussi.
 
+**LinkedIn (`linkedin.py`, session 32, révision de l'ADR-015).** Session du
+candidat (`python -m apply.submit.login linkedin`). Sur la page de l'offre :
+- « Apply » vers l'employeur : un lien `linkedin.com/safety/go/?url=…`,
+  dont l'adresse est lue sans clic ; le soumetteur ATS prend la suite (son
+  propre profil de navigateur). La notification montre l'adresse.
+- « Easy Apply » : une fenêtre `<dialog>` à étapes (contact, CV,
+  questions, relecture ; parfois tout sur une page). Coordonnées du compte
+  vérifiées contre `identity.yaml` (jamais modifiées), indicatif choisi
+  s'il est vide, CV adapté téléversé sous le nom `CV_Prenom_Nom.pdf` (en
+  réel seulement : un téléversement arrive chez LinkedIn tout de suite),
+  lettre seulement si la fenêtre l'exige, « Follow » décoché, autres champs
+  traités comme questions (`answers.py`). L'essai s'arrête avant « Submit
+  application » et supprime le brouillon (« Discard »). Preuve d'envoi :
+  le message de confirmation de LinkedIn.
+- Au plus 5 candidatures simplifiées envoyées par jour (en plus de
+  `SUBMIT_DAILY_CAP`). Checkpoint, CAPTCHA ou reconnexion : `a_completer`.
+
 **Prétentions salariales.** `salary_expectations` d'`identity.yaml` (hors
 git) : un montant annuel brut par pays (€ en France, CHF en Suisse). Il
 répond aux questions de salaire annuelles (texte libre, ou l'option dont la
@@ -1230,6 +1248,7 @@ au pire que l'offre en cours.
 | `tests/test_bot.py` | `bot/` sans réseau (faux client Telegram, schéma jetable, horloge simulée) : boutons de 64 octets au plus, échappement, notif seulement si les PDF locaux sont la version en base et une fois par version, autre compte ignoré, ✅ en deux temps, version périmée refusée, validation `telegram` liée à l'empreinte, ❌, lot de 10 h et dossiers notifiés, `/preparer` pendant un lot, récap de 19 h unique, lot rattrapé le lendemain à 22 h |
 | `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
 | `tests/test_apply_submit.py` | `apply/submit/run.py`, HelloWork et jobup sur des pages synthétiques (`tests/fixtures/`) : garde-fous, essai sans clic, réel avec preuve, questions puis reprise, réponses tapées, resoumission |
+| `tests/test_apply_linkedin.py` | Soumetteur LinkedIn sur des pages synthétiques (`tests/fixtures/linkedin_apply/`) : adresse de l'employeur lue dans le lien, fenêtre « Easy Apply » à étapes (essai sans envoi, questions, prétentions, « Follow » décoché, CV renommé téléversé puis confirmation en réel) |
 | `tests/test_apply_ats.py` | Soumetteur ATS sur des pages synthétiques (`tests/fixtures/ats_apply/`, servies par fichier ou par un serveur local) et un faux modèle : compatibilité source/type, plan de remplissage, consentements, date de naissance au format du champ, mode réel par site, questions, deux étapes, connexion et anti-robot, adresse à suggestions, site sans confirmation (accepté puis vidé → `envoyee`, erreur → incertain) |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable

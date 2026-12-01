@@ -156,6 +156,7 @@ def test_storage(dsn: str, folder: Path) -> None:
         check("envoyee : preuve liée aux fichiers et au soumetteur", (row["status"], row["proof"]["mode"],
               row["proof"]["files_hash"] == h, row["proof"]["capture"]), ("envoyee", "soumetteur", True, "3-apres.png"))
         check("compte dans le plafond du jour", submissions_today(conn), 1)
+        check("plafond LinkedIn simplifiée : seulement ce canal", submissions_today(conn, "linkedin_easy_apply"), 0)
         raises("pas de seconde soumission", lambda: record_submission(conn, a, submitter="faux", dry_run=False,
                                                                        files_hash=h, result=ok))
 
