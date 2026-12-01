@@ -252,6 +252,11 @@ def same_value(kind: str, got: str, expected: str) -> bool:
     collapse spaces."""
     if kind == "tel":
         return re.sub(r"\D", "", got)[-9:] == re.sub(r"\D", "", expected)[-9:]
+    if re.fullmatch(r"\d+", str(expected).strip()):
+        # An amount the site formats (Workable, 6703: 100000 → « 100,000 »):
+        # thousands separators and empty decimals, the same digits.
+        amount = re.sub(r"[\s,.'’ ]", "", re.sub(r"[.,]0{1,2}$", "", str(got).strip()))
+        return amount == str(expected).strip()
     squash = lambda s: re.sub(r"\s+", " ", str(s)).strip()
     return squash(got) == squash(expected)
 
