@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from scraper.jobup import description_similarity, is_same_offer, normalize_title
 from scraper.run import store_jobup_jobs
 from storage.db import connect

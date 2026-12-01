@@ -226,9 +226,9 @@ def main() -> None:
     assert trace.web_search_result is None, "web_search doit retourner None (stub désactivé)"
     print(f"       web_search_used={trace.web_search_used}, web_search_result={trace.web_search_result!r}")
 
-    Path("tests/generation_web_search_case.md").write_text(md, encoding="utf-8")
-    Path("tests/generation_web_search_case_trace.json").write_text(trace_to_json(trace), encoding="utf-8")
-    Path("tests/generation_web_search_case_structured.json").write_text(
+    Path("core/tests/generation_web_search_case.md").write_text(md, encoding="utf-8")
+    Path("core/tests/generation_web_search_case_trace.json").write_text(trace_to_json(trace), encoding="utf-8")
+    Path("core/tests/generation_web_search_case_structured.json").write_text(
         structured_analysis_to_json(structured), encoding="utf-8"
     )
 

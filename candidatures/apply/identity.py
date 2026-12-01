@@ -16,7 +16,7 @@ from pathlib import Path
 
 import yaml
 
-IDENTITY_PATH = Path(__file__).resolve().parent.parent / "scoring" / "profile" / "identity.yaml"
+IDENTITY_PATH = Path(__file__).resolve().parents[2] / "core" / "scoring" / "profile" / "identity.yaml"
 SWISS_ZONES = ("suisse_romande", "suisse_autre")
 
 

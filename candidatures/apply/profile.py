@@ -24,7 +24,8 @@ from pathlib import Path
 from scoring.embeddings.parser import Chunk, parse_profile_dir
 from scoring.geography import ZONE_TO_TONE_CHUNK
 
-PROFILE_DIR = Path(__file__).resolve().parent.parent / "scoring" / "profile"
+# The profile belongs to core/ (the scorer reads it too): the only source of truth.
+PROFILE_DIR = Path(__file__).resolve().parents[2] / "core" / "scoring" / "profile"
 FACT_FILES = ("skills.md", "achievements.md", "constraints.md")
 NOTIONS_CHUNKS = ("skills::skills_notions_seulement", "skills::skills_notions_ia_data_avancees",
                   "skills::skills_gaps_specifiques_cern")

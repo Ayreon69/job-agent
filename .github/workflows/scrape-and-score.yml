@@ -48,6 +48,9 @@ jobs:
       # so cleanup and backfill still get to run.
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # Session 33: the code lives in core/ (this pipeline) and
+      # candidatures/ (never run here: personal data, public logs).
+      PYTHONPATH: core
 
     steps:
       - name: Checkout repository
@@ -86,8 +89,8 @@ jobs:
           JOB_AGENT_PROFILE: ${{ secrets.JOB_AGENT_PROFILE }}
         run: |
           test -n "$JOB_AGENT_PROFILE" || { echo "Secret JOB_AGENT_PROFILE manquant"; exit 1; }
-          mkdir -p scoring/profile
-          echo "$JOB_AGENT_PROFILE" | base64 -d | tar -xz -C scoring/profile
+          mkdir -p core/scoring/profile
+          echo "$JOB_AGENT_PROFILE" | base64 -d | tar -xz -C core/scoring/profile
 
       - name: Build ChromaDB profile index
         run: python -m scoring.embeddings.build

@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from scraper.cross_source import companies_match, find_twin, is_cross_source_twin, same_place
 from scraper.run import _store_jobs, store_jobup_jobs
 from storage.db import archive_jobs, connect

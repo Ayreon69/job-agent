@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import psycopg
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from storage.db import init_db
 from storage.cleanup import find_stale_offers
 from storage.db import (

@@ -22,7 +22,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Relier le bot Telegram à ton compte")
     parser.add_argument("--test", action="store_true", help="envoyer un message d'essai à TELEGRAM_CHAT_ID")
     args = parser.parse_args()
-    load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+    load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env"))
     client = TelegramClient(os.environ.get("TELEGRAM_BOT_TOKEN", "").strip())
     me = client.call("getMe")
     print(f"Bot : @{me['username']}")

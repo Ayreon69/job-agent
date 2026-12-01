@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from bot import messages
 from bot.core import Bot
 from storage.applications import approve, get_application, save_prepared

@@ -198,7 +198,7 @@ def submit_application(job_id: int, *, trial: bool = False, force_dry_run: bool 
 def main() -> None:
     from dotenv import load_dotenv
 
-    load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env")
+    load_dotenv(Path(__file__).resolve().parents[3] / ".env")
     parser = argparse.ArgumentParser(description="Soumettre une candidature validée (essai par défaut)")
     parser.add_argument("--job-id", type=int, required=True)
     parser.add_argument("--essai", action="store_true", help="forcer un essai même si le soumetteur est en mode réel")

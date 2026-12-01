@@ -66,7 +66,7 @@ def single_instance() -> object:
 
 
 def main() -> None:
-    load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+    load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env"))
     setup_logging()
     lock = single_instance()  # noqa: F841  (kept open for the life of the process)
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()

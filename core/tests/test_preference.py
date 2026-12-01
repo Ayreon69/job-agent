@@ -15,7 +15,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from scoring.eval.metrics import NEGATIVE, POSITIVE, ScoredOffer
 from scoring.preference import PreferenceModel, evaluate, precision_at_recall, rankable, trainable
 from storage.db import connect

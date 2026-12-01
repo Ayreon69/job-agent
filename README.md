@@ -10,6 +10,16 @@ décision reste humaine.
 
 Étude de cas complète : [rayan-jemai-portfolio.vercel.app/laboratoire/job-agent](https://rayan-jemai-portfolio.vercel.app/laboratoire/job-agent)
 
+## Organisation du dépôt
+
+| Dossier | Contenu |
+|---|---|
+| `core/` | Le job agent de base : collecte (`scraper/`), scoring et profil (`scoring/`), analyse (`generation/`), orchestrateur, API et dashboard (`api/`), base de données (`storage/`). Tourne en CI et sur Render. |
+| `candidatures/` | L'automatisation des candidatures : dossiers CV et lettre (`apply/`), soumetteurs des sites (`apply/submit/`), bot Telegram (`bot/`). Tourne seulement sur le PC du candidat ; ses données (`candidatures/applications/`) ne sont jamais versionnées. |
+| `docker/`, `docs/`, `.github/` | Déploiement, ADR, CI. |
+
+`candidatures/` s'appuie sur `core/` (base, profil), jamais l'inverse.
+
 ## Ce que fait le pipeline
 
 ```
@@ -19,25 +29,25 @@ jobup.ch      priorité       ChromaDB, Mistral      gaps signalés         tri 
 LinkedIn
 ```
 
-1. **Collecte** (`scraper/`) : Playwright sur Hellowork (Rhône-Alpes) et jobup.ch
+1. **Collecte** (`core/scraper/`) : Playwright sur Hellowork (Rhône-Alpes) et jobup.ch
    (Suisse romande), requêtes HTTP sur la recherche publique de LinkedIn, sans
    compte (Suisse romande et Émirats). Stockage Postgres (Neon) avec
    dédoublonnage par `(source, source_id)`, republications jobup reconnues, et
    une offre publiée sur deux sites gardée une seule fois.
-2. **Géographie** (`scoring/geography.py`) : chaque offre reçoit une zone et une
+2. **Géographie** (`core/scoring/geography.py`) : chaque offre reçoit une zone et une
    priorité par règles déterministes, avant tout appel LLM. Une zone inconnue ne
    bloque rien mais marque l'offre « à valider ».
-3. **Scoring** (`scoring/`) : récupération des passages pertinents du profil dans
+3. **Scoring** (`core/scoring/`) : récupération des passages pertinents du profil dans
    ChromaDB (embeddings `sentence-transformers`), puis score et justification par
    Mistral. Le seuil de bruit du retrieval est recalculé à chaque construction de
    l'index au lieu d'être fixé à la main.
-4. **Analyse** (`generation/`) : analyse de candidature en markdown, avec les écarts
+4. **Analyse** (`core/generation/`) : analyse de candidature en markdown, avec les écarts
    de compétences signalés explicitement plutôt que masqués. Stockée en base avec
    les traces des agents, visible du seul propriétaire.
-5. **Orchestration** (`orchestrator/`) : l'orchestrateur décide au lieu d'enchaîner
+5. **Orchestration** (`core/orchestrator/`) : l'orchestrateur décide au lieu d'enchaîner
    aveuglément. Il relance un scraping ciblé si la description est trop maigre,
    isole les échecs offre par offre, et trace chacune de ses décisions.
-6. **API et dashboard** (`api/`) : FastAPI, `GET /offers`, `GET /offers/{id}`,
+6. **API et dashboard** (`core/api/`) : FastAPI, `GET /offers`, `GET /offers/{id}`,
    `GET /health`, et `POST /analyze` en mode complet. Un jeton propriétaire
    (`OWNER_TOKEN`) débloque le tri et les analyses détaillées ; sans lui, la vue
    est publique et en lecture seule. Le dashboard (modules ES,
@@ -71,14 +81,14 @@ python -m scraper.run                # collecte
 python -m orchestrator.run           # scoring et analyse des nouvelles offres
 ```
 
-Tests : `python tests/test_storage.py`, `python tests/test_api.py`,
-`python tests/test_jobup_dedup.py`, `python tests/test_cross_source.py`,
-`python tests/test_geography.py`, `python tests/test_jobup_parsing.py`,
-`python tests/test_linkedin_parsing.py`, `python tests/test_llm_retry.py`,
-`python tests/test_eval_metrics.py`, `python tests/test_scoring_grounding.py`.
+Tests : `python core/tests/test_<nom>.py` pour le pipeline (storage, api,
+jobup_dedup, cross_source, geography, jobup_parsing, linkedin_parsing,
+llm_retry, eval_metrics, scoring_grounding, preference) et
+`python candidatures/tests/test_<nom>.py` pour les candidatures (liste dans
+`CLAUDE.md`).
 Ceux qui ont besoin d'une base créent un schéma Postgres jetable, sur
 `TEST_DATABASE_URL` ou sur un Postgres embarqué (`pip install pgserver`).
-`tests/test_generation.py` appelle le vrai Mistral.
+`core/tests/test_generation.py` appelle le vrai Mistral.
 
 ## Stack
 
