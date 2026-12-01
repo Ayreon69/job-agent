@@ -221,7 +221,8 @@ class JobupSubmitter:
             questions = [Question(q, YES_NO) for q in form.requirements]
             answers = answer_questions(questions, profile=load_profile(), zone=application.zone,
                                        offer_title=application.title, given=application.answers,
-                                       memory=memory, runner=runner) if questions else Answers()
+                                       memory=memory, runner=runner,
+                                       salary=identity.salary(application.zone)) if questions else Answers()
             if answers.missing:
                 return result("questions", f"{len(answers.missing)} question(s) sans réponse dans le profil",
                               questions=to_json(answers)["a_poser"], answers=to_json(answers))

@@ -400,7 +400,7 @@ class AtsSubmitter:
         self._clicked = False
         try:
             return self._run(application, dry_run, site_context, PlaywrightTimeout, runner, memory, values, files,
-                             letter, offer, capture, result, filled, seen)
+                             letter, offer, capture, result, filled, seen, identity.salary(application.zone))
         except Exception as exc:
             if self._clicked:
                 raise          # after the sending click: run.py records it as uncertain
@@ -410,7 +410,7 @@ class AtsSubmitter:
             return result("a_completer", f"erreur avant tout envoi : {type(exc).__name__}: {str(exc)[:200]}")
 
     def _run(self, application, dry_run, site_context, PlaywrightTimeout, runner, memory, values, files, letter,
-             offer, capture, result, filled, seen) -> SubmissionResult:
+             offer, capture, result, filled, seen, salary) -> SubmissionResult:
         from apply.profile import load_profile
 
         profile_loader = self._profile_loader or load_profile
@@ -444,7 +444,8 @@ class AtsSubmitter:
                 if plan.questions:
                     answers = answer_questions([q for _, q in plan.questions], profile=profile_loader(),
                                                zone=application.zone, offer_title=offer, given=application.answers,
-                                               memory=memory, runner=runner)
+                                               memory=memory, runner=runner,
+                                               salary=salary)
                     if answers.missing:
                         capture(page, f"etape-{step}-questions")
                         asked = [{"question": q.text, "options": list(q.options)} for q in answers.missing]

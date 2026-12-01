@@ -145,6 +145,32 @@ def test_answers(tmp: Path) -> None:
           ([("Date de naissance", "01.02.1990", "memoire"), ("Prétentions salariales annuelles", "95000", "candidature")],
            ["Nationalité"], []))
 
+    from apply.submit.answers import SALARY_SOURCE, amounts, salary_answer
+    check("montants lus dans une option", (amounts("50 000 - 60 000 €"), amounts("entre 45 et 55k"),
+                                            amounts("CHF 100'000.-"), amounts("Plus de 120k")),
+          ([50000, 60000], [45000, 55000], [100000], [120000]))
+    ranges = Question("Vos prétentions salariales", ("Moins de 40 000 €", "40 000 - 50 000 €", "50 000 - 60 000 €",
+                                                     "Plus de 60 000 €"))
+    check("prétentions : texte libre, option qui contient le montant, au-delà, sinon rien",
+          (salary_answer(salary, 47000), salary_answer(ranges, 47000), salary_answer(ranges, 75000),
+           salary_answer(Question("Prétentions salariales", ("A convenir", "Selon profil")), 47000),
+           salary_answer(Question("Salaire mensuel souhaité", ()), 47000),
+           salary_answer(Question("Nationalité", ()), 47000), salary_answer(salary, None)),
+          ("47000", "40 000 - 50 000 €", "Plus de 60 000 €", None, None, None, None))
+    res = answer_questions([salary, Question("Salaire mensuel brut souhaité", ())],
+                           profile=Profile(facts=[], tone_rules={}), zone="rhone_alpes", offer_title="x", given={},
+                           memory=memory, runner=None, salary=47000)
+    check("prétentions de l'identité ; le mensuel reste au candidat",
+          ([(a.value, a.source) for a in res.answered], [q.text for q in res.missing]),
+          ([("47000", SALARY_SOURCE)], ["Salaire mensuel brut souhaité"]))
+    res = answer_questions([salary], profile=Profile(facts=[], tone_rules={}), zone="rhone_alpes", offer_title="x",
+                           given={norm(salary.text): "48000"}, memory=memory, runner=None, salary=47000)
+    check("la réponse du candidat pour cette offre l'emporte", res.answered[0].value, "48000")
+    from apply.identity import Identity
+    ident = Identity({"salary_expectations": {"france": 47000, "suisse": 95000}})
+    check("prétentions par pays de l'offre", (ident.salary("rhone_alpes"), ident.salary("suisse_romande"),
+                                               Identity({}).salary("rhone_alpes")), (47000, 95000, None))
+
 
 def rules_runner(system: str, prompt: str, schema: dict, model: str, effort: str) -> dict:
     """The model, replaced by rules on the labels (tests only)."""
@@ -216,11 +242,12 @@ def test_browser(tmp: Path) -> None:
     given = {norm("Civilité"): "Monsieur", norm("Disposez-vous d'un permis de travail suisse ?"): "non",
              norm("Prétentions salariales annuelles (format : 75000)"): "95000"}
     r = run(tmp, "une_page.html", dry_run=True)
-    check("questions sans réponse : arrêt, rien envoyé, toutes posées (liste, oui/non, texte libre)",
-          (r.outcome, [(q["question"], q["options"]) for q in r.questions]),
+    check("questions sans réponse : arrêt, rien envoyé, toutes posées (liste, oui/non) ; salaire pris des prétentions",
+          (r.outcome, [(q["question"], q["options"]) for q in r.questions],
+           [(a["reponse"], a["source"]) for a in r.answers["repondues"]]),
           ("questions", [("Civilité", ["Monsieur", "Madame"]),
-                         ("Disposez-vous d'un permis de travail suisse ?", ["oui", "non"]),
-                         ("Prétentions salariales annuelles (format : 75000)", [])]))
+                         ("Disposez-vous d'un permis de travail suisse ?", ["oui", "non"])],
+           [("90000", "profil:pretentions")]))
     check("bannière cookies : ses cases ne sont pas des champs", any("Analytique" in s for s in r.fields_seen), False)
 
     r = run(tmp, "une_page.html", dry_run=True, answers=given)
