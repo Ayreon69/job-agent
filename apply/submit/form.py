@@ -306,7 +306,16 @@ def fill(page, f: FormField, value: str | bool | dict) -> str:
     if f.kind == "radio":
         i = f.options.index(value)
         opt = page.locator(f'[data-ja-key="{f.key}"][data-ja-opt="{i}"]')
-        opt.check(force=True)
+        try:
+            opt.check(force=True)
+        except Exception as exc:   # styled option (Workable, 6703): something else takes the click
+            logger.info("option « %s » de « %s » : clic sans effet (%s), clic sur son libellé", value,
+                        f.label[:50], type(exc).__name__)
+            opt.evaluate("e => (e.labels && e.labels[0] ? e.labels[0] : e.parentElement).click()")
+        if not opt.is_checked():
+            # Last resort, as for a checkbox: the state, then the events.
+            opt.evaluate("e => { e.checked = true; ['input', 'change'].forEach(t => "
+                         "e.dispatchEvent(new Event(t, {bubbles: true}))); }")
         return value if opt.is_checked() else ""
     if f.kind == "select":
         loc.first.select_option(label=value, force=True)

@@ -337,8 +337,35 @@ def test_browser(tmp: Path) -> None:
           "frc-captcha")
 
 
+STYLED_RADIO = """<form><fieldset><legend>Are you able to work from the office?</legend>
+<div class="o"><label><input type="radio" name="office" value="y" required><span>YES</span></label><i></i></div>
+<div class="o"><label><input type="radio" name="office" value="n"><span>NO</span></label><i></i></div>
+</fieldset></form>
+<style>.o{position:relative;padding:12px} .o input{position:absolute;left:0;top:0}
+.o i{position:absolute;left:0;top:0;width:40px;height:40px}</style>"""
+
+
+def test_styled_radio() -> None:
+    """Workable (6703): a layer over the radio takes the mouse click, the
+    input's state does not change; its label still works."""
+    from apply.submit.browser import site_context
+    from apply.submit.form import fill, read_fields
+
+    with site_context("test_ats") as ctx:
+        page = ctx.new_page()
+        page.set_content(STYLED_RADIO)
+        field = next(f for f in read_fields(page)[0] if f.kind == "radio")
+        check("radio stylé : le clic ne passe pas, le libellé coche l'option",
+              (fill(page, field, "YES"), page.evaluate("document.querySelector('input[value=y]').checked")),
+              ("YES", True))
+
+
 def main() -> None:
     test_pure()
+    try:
+        test_styled_radio()
+    finally:
+        shutil.rmtree(profile_dir("test_ats"), ignore_errors=True)
     with tempfile.TemporaryDirectory() as tmp:
         test_answers(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
