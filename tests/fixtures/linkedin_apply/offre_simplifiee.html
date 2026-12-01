@@ -96,7 +96,10 @@
   document.getElementById('submit').onclick = () => {
     window.followed = document.getElementById('follow').checked;
     d.close();
-    document.getElementById('sent').textContent = 'Your application was sent to Acme!';
+    // As on linkedin.com (session 32, first real send): the confirmation
+    // modal lives in a shadow root, out of reach of body.innerText.
+    document.getElementById('sent').attachShadow({mode: 'open'}).innerHTML =
+      '<div role="dialog"><h2>Your application was sent to Acme!</h2></div>';
     window.submitted = true;
   };
   d.addEventListener('cancel', (e) => { e.preventDefault(); document.getElementById('leave').showModal(); });
