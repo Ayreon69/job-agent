@@ -22,7 +22,7 @@ import json
 import logging
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -56,7 +56,13 @@ class State:
     def load(cls, path: Path) -> "State":
         if not path.exists():
             return cls()
-        return cls(**json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        known = {f.name for f in fields(cls)}
+        if (dropped := sorted(set(data) - known)):
+            # Left by a removed feature (e.g. the mail follow-up, session 32):
+            # the bot must still start.
+            logger.warning("État du bot : clés inconnues ignorées %s", dropped)
+        return cls(**{k: v for k, v in data.items() if k in known})
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")

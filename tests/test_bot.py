@@ -116,8 +116,18 @@ def test_messages() -> None:
           (True, False, True, True, True))
 
 
+def test_state() -> None:
+    from bot.core import State
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "state.json"
+        path.write_text('{"offset": 7, "mail_digest": "2026-11-30"}', encoding="utf-8")
+        check("état : clé d'une fonction retirée ignorée, le bot démarre", State.load(path).offset, 7)
+
+
 def main() -> None:
     test_messages()
+    test_state()
     with temp_database() as dsn, tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         clock = {"now": datetime(2026, 11, 30, 8, 0, tzinfo=PARIS)}
