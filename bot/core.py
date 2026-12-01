@@ -3,9 +3,13 @@ tested offline with a fake Telegram client and a throwaway database.
 
 Three jobs:
   - notify: each en_attente dossier, once per version (files_hash), with
-    its two PDFs, after checking that the PDFs on disk ARE that version;
+    its two PDFs, after checking that the PDFs on disk ARE that version.
+    A dossier whose channel has a submitter is first tried on the site
+    (session 32): the notification carries the trial's captures and every
+    value it typed, and the questions it could not answer come first;
   - decide: ✅ (then a confirmation) or ❌ from the owner's chat only, bound
-    to the files shown; anything else is ignored and logged;
+    to the files shown; after a trial that filled the form, ✅ sends it;
+    anything else is ignored and logged;
   - schedule: the daily batch of dossiers, then a recap in the evening.
 
 Neon free tier bills the time the database is awake: the bot reads it only
@@ -26,8 +30,8 @@ from typing import Callable
 from bot import messages
 from bot.telegram import TelegramClient, TelegramError
 from storage.applications import (
-    ApplicationConflict, approve, counts_by_status, get_application, ignore, pending_questions, record_event,
-    reopen_for_retry, retry_blocker, save_answer, to_notify,
+    ApplicationConflict, approve, counts_by_status, get_application, ignore, last_trial, pending_questions,
+    record_event, reopen_for_retry, retry_blocker, save_answer, to_notify, trial_passed,
 )
 
 logger = logging.getLogger(__name__)
@@ -78,14 +82,18 @@ class Bot:
                  submit: Callable[[int], object] | None = None,
                  submit_mode: Callable[[dict], messages.SubmitMode] | None = None,
                  answer_memory: object | None = None) -> None:
-        """submit(job_id) -> apply.submit.run.SubmitReport, run after a ✅;
-        submit_mode(app) says beforehand which submitter will take it and
-        whether in dry_run (None: no submitter for that channel)."""
+        """submit(job_id, trial=False) -> apply.submit.run.SubmitReport: the
+        trial before the notification, or the run after a ✅; submit_mode(app)
+        says which submitter takes it and whether it is kept in trials
+        (None: no submitter for that channel)."""
         self.submit = submit
         self.submit_mode = submit_mode or (lambda app: None)
         self.answer_memory = answer_memory   # None: scoring/profile/answers.yaml
         self._submit_executor = ThreadPoolExecutor(max_workers=1)  # one browser at a time
-        self._submissions: list[tuple[Future, str]] = []
+        # (future, offer url, (job_id, files_hash) of a trial before the notification, else None)
+        self._submissions: list[tuple[Future, str, tuple[int, str] | None]] = []
+        self._trying: set[tuple[int, str]] = set()          # (job_id, files_hash) trials running
+        self._untried: set[tuple[int, str]] = set()         # trials that could not run: notified without
         self.client = client
         self.chat_id = chat_id
         self.connect = connect
@@ -122,8 +130,22 @@ class Bot:
                                  app["job_id"], "absents" if local is None else "modifiés")
                     self._unsendable.add(key)
                 continue
+            mode = self.submit_mode(app)
+            trial = last_trial(app)
+            if mode is not None and self.submit and key not in self._untried:
+                if key in self._trying:
+                    continue
+                if trial is None or (trial["event"] == "questions_posees" and self._answered(app, trial)):
+                    self._start(app["job_id"], app["url"], trial_of=key)
+                    continue
+                if trial["event"] == "questions_posees":
+                    continue          # waiting for the candidate's answers (asked when the trial stopped)
             self.client.send_documents(self.chat_id, [folder / "cv.pdf", folder / "lettre.pdf"])
-            msg = self.client.send_message(self.chat_id, messages.notification(app, self.submit_mode(app)),
+            captures = [folder / "captures" / name for name in (trial or {}).get("captures") or []]
+            captures = [p for p in captures if p.exists()][:10]
+            if captures:
+                self.client.send_documents(self.chat_id, captures)
+            msg = self.client.send_message(self.chat_id, messages.notification(app, mode, trial),
                                            messages.decision_keyboard(app["job_id"], app["files_hash"], app["url"]))
             with self.connect() as conn:
                 record_event(conn, app["job_id"], "notif_telegram", files_hash=app["files_hash"],
@@ -131,6 +153,26 @@ class Bot:
             logger.info("Candidature %d notifiée (message %d)", app["job_id"], msg["message_id"])
             sent += 1
         return sent
+
+    @staticmethod
+    def _answered(app: dict, trial: dict) -> bool:
+        """Every question of a trial's stop has the candidate's answer."""
+        from apply.submit.answers import norm
+
+        given = app.get("answers") or {}
+        return all(norm(q["question"]) in given for q in trial.get("questions") or [])
+
+    def _start(self, job_id: int, url: str, trial_of: tuple[int, str] | None = None) -> None:
+        """Hand a dossier to its submitter, in the background (one browser at
+        a time): the trial before the notification (`trial_of`), or a run
+        on a validated dossier."""
+        if trial_of is not None:
+            self._trying.add(trial_of)
+            logger.info("Candidature %d : essai du soumetteur avant la notification", job_id)
+            future = self._submit_executor.submit(self.submit, job_id, trial=True)
+        else:
+            future = self._submit_executor.submit(self.submit, job_id)
+        self._submissions.append((future, url, trial_of))
 
     def send_recap(self) -> None:
         with self.connect() as conn:
@@ -189,7 +231,7 @@ class Bot:
             if url is None:
                 self.client.send_message(self.chat_id, f"Offre {job_id} introuvable.")
                 return
-            self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+            self._start(job_id, url[0])
             self.client.send_message(self.chat_id, f"Soumission de l'offre {job_id} lancée : je te dis ce qu'il en est.")
         elif command == "/preparer":
             started = self.start_batch()
@@ -236,13 +278,29 @@ class Bot:
                     return
                 self.client.answer_callback(cq["id"], "Resoumise.")
                 logger.info("Candidature %d : resoumise via Telegram", job_id)
-                self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+                self._start(job_id, url[0])
                 self.client.send_message(self.chat_id, f"🔁 Resoumission de « {messages._e(url[1])} » : je te dis ce "
                                                        "qu'il en est.")
                 return
+            if action == "go" and self.submit:
+                # 📨 under a trial run on a validated dossier: the real send.
+                self.client.edit_markup(self.chat_id, message_id, None)
+                if app["status"] != "validee" or not trial_passed(app):
+                    self.client.answer_callback(cq["id"], f"Pas d'envoi : statut {app['status']}, ou pas d'essai "
+                                                          "réussi sur ces fichiers.")
+                    return
+                record_event(conn, job_id, "envoi_demande", via="telegram", files_hash=current)
+                self.client.answer_callback(cq["id"], "Envoi lancé.")
+                logger.info("Candidature %d : envoi demandé via 📨", job_id)
+                self._start(job_id, url[0])
+                self.client.send_message(self.chat_id, f"📨 Envoi de « {messages._e(url[1])} » en cours : je te dis "
+                                                       "ce qu'il en est.")
+                return
             if action == "ok":
-                self.client.edit_markup(self.chat_id, message_id, messages.confirm_keyboard(job_id, current, url[0]))
-                self.client.answer_callback(cq["id"], "Confirme pour valider.")
+                sends = messages.sends_on_approval(self.submit_mode({**app, "url": url[0]}), last_trial(app))
+                self.client.edit_markup(self.chat_id, message_id,
+                                        messages.confirm_keyboard(job_id, current, url[0], sends))
+                self.client.answer_callback(cq["id"], "Confirme pour envoyer." if sends else "Confirme pour valider.")
                 return
             if action == "back":
                 self.client.edit_markup(self.chat_id, message_id, messages.decision_keyboard(job_id, current, url[0]))
@@ -261,15 +319,19 @@ class Bot:
                 self.client.answer_callback(cq["id"], str(exc)[:190])
                 logger.info("Candidature %d : %s", job_id, exc)
                 return
-        mode = self.submit_mode({**row, "url": url[0]}) if row["status"] == "validee" and self.submit else None
-        self.client.edit_message(self.chat_id, message_id,
-                                 messages.decided(url[1], row["status"], row["destination"], url[0], mode))
-        self.client.answer_callback(cq["id"], "Validée." if row["status"] == "validee" else "Ignorée.")
-        logger.info("Candidature %d : %s via Telegram", job_id, row["status"])
+        sender = None
         if row["status"] == "validee" and self.submit:
-            # Every validated dossier goes to the submitter: one that knows
-            # no submitter for its channel comes back « à envoyer toi-même ».
-            self._submissions.append((self._submit_executor.submit(self.submit, job_id), url[0]))
+            # Sent only after a trial that filled the form on these files: the
+            # notification showed it. Otherwise the candidate sends it.
+            mode = self.submit_mode({**row, "url": url[0]})
+            if messages.sends_on_approval(mode, last_trial(row)) and trial_passed(row):
+                sender = mode[0]
+        self.client.edit_message(self.chat_id, message_id,
+                                 messages.decided(url[1], row["status"], row["destination"], url[0], sender))
+        self.client.answer_callback(cq["id"], "Validée." if row["status"] == "validee" else "Ignorée.")
+        logger.info("Candidature %d : %s via Telegram%s", job_id, row["status"], f", envoi via {sender}" if sender else "")
+        if sender:
+            self._start(job_id, url[0])
 
     def _on_answer(self, cq: dict, job_id: int, q_index: int, o_index: int) -> None:
         """The candidate taps an option of a submitter's question (rule 8)."""
@@ -318,7 +380,8 @@ class Bot:
     def _keep_answer(self, job_id: int, q_index: int, q: dict, value: str, questions: list[dict]) -> None:
         """Kept for this candidature and in the shared memory (salary aside,
         apply/submit/answers.py); once every question of the stop is
-        answered, the submitter resumes (the ✅ still holds)."""
+        answered, the submitter resumes: the trial again before the
+        notification, or the run of a validated dossier (the ✅ still holds)."""
         from apply.submit.answers import AnswerMemory, Question, norm
 
         with self.connect() as conn:
@@ -329,10 +392,16 @@ class Bot:
         memory.put(Question(q["question"], tuple(q["options"])), value, job_id, self.now().date())
         logger.info("Candidature %d : réponse à la question %d enregistrée", job_id, q_index + 1)
         given = row["answers"] or {}
-        if row["status"] == "validee" and self.submit and all(norm(x["question"]) in given for x in questions):
+        if not (self.submit and all(norm(x["question"]) in given for x in questions)):
+            return
+        if row["status"] == "en_attente":
+            self.client.send_message(self.chat_id, f"Toutes les réponses reçues : je refais l'essai de « "
+                                                   f"{messages._e(job[1])} », puis je t'envoie le dossier.")
+            self._start(job_id, job[0], trial_of=(job_id, row["files_hash"]))
+        elif row["status"] == "validee":
             self.client.send_message(self.chat_id, f"Toutes les réponses reçues : je reprends « "
                                                    f"{messages._e(job[1])} ».")
-            self._submissions.append((self._submit_executor.submit(self.submit, job_id), job[0]))
+            self._start(job_id, job[0])
 
     # -----------------------------------------------------------------
     # Schedule
@@ -380,24 +449,46 @@ class Bot:
         self.notify_pending()
 
     def _collect_submissions(self) -> None:
-        """Finished submissions: what the submitter did, with its captures."""
-        pending = []
-        for future, url in self._submissions:
+        """Finished submissions: what the submitter did, with its captures. A
+        finished trial is not reported on its own: the notification shows it
+        (unless it stopped on questions, asked now, or may have sent)."""
+        pending, renotify = [], False
+        for future, url, trial_of in self._submissions:
             if not future.done():
-                pending.append((future, url))
+                pending.append((future, url, trial_of))
                 continue
+            if trial_of is not None:
+                self._trying.discard(trial_of)
             try:
                 report = future.result()
             except Exception as exc:  # a gate or the database failed: nothing was attempted on the site
                 logger.exception("Soumission : erreur avant le site")
+                if trial_of is not None:
+                    self._untried.add(trial_of)       # notified without a trial, sent by hand
+                    renotify = True
+                    continue
                 self._safe_send(f"⚠️ Soumission non lancée ({type(exc).__name__}). Voir applications/bot.log.")
                 continue
+            if trial_of is not None and report.status != "a_completer":
+                if report.refused or report.result is None:
+                    logger.warning("Candidature %d : essai impossible (%s), notifiée sans essai", report.job_id,
+                                   report.refused)
+                    self._untried.add(trial_of)
+                if not (report.result and report.result.outcome == "questions"):
+                    renotify = True
+                    continue
             keyboard = None
             if report.status == "a_completer":
                 with self.connect() as conn:
                     app = get_application(conn, report.job_id)
                 if app is not None and retry_blocker(app) is None:
                     keyboard = messages.retry_keyboard(report.job_id, app["files_hash"])
+            elif (report.status == "validee" and not report.trial and report.dry_run and not report.trial_only
+                  and report.result and report.result.outcome == "essai"):
+                with self.connect() as conn:
+                    app = get_application(conn, report.job_id)
+                if app is not None and trial_passed(app):
+                    keyboard = messages.send_keyboard(report.job_id, app["files_hash"])
             self.client.send_message(self.chat_id, messages.submission(report, url), keyboard)
             captures = [p for p in (report.result.captures if report.result else []) if p.exists()][:10]
             if captures:
@@ -410,10 +501,12 @@ class Bot:
                         self.state.typed_questions[str(sent["message_id"])] = [report.job_id, i]
                         self.state.save(self.state_path)
         self._submissions = pending
+        if renotify:
+            self.notify_pending()
 
     def wait_submissions(self, timeout: float | None = None) -> None:
         """Tests: wait for the submission threads."""
-        for future, _ in self._submissions:
+        for future, _, _ in self._submissions:
             future.exception(timeout)
 
     def _safe_send(self, text: str) -> None:

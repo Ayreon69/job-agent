@@ -18,6 +18,7 @@ else the candidate decides.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -92,6 +93,48 @@ NOT_REUSED_RE = re.compile(r"\b(salair|salary|remuneration|pretention|gehalt|loh
 
 def reusable(question: Question) -> bool:
     return not NOT_REUSED_RE.search(question.key)
+
+
+# Salary expectations (session 32): identity.yaml holds one annual gross
+# amount per country, chosen by the candidate; it answers the salary
+# question of every offer of that country, and the notification shows it
+# before ✅. A monthly or hourly question is asked: no conversion is guessed
+# (13th month in Switzerland, 12 or 13 payments in France).
+SALARY_SOURCE = "profil:pretentions"
+NOT_ANNUAL_RE =re.compile(r"\b(mensuel|mois|month|monthly|horaire|hour|hourly|journalier|daily|tjm)")
+NUMBER_RE = re.compile(r"(\d+(?:[\s'.,  ]\d{3})*)\s*(k\b)?", re.I)
+
+
+def amounts(text: str) -> list[int]:
+    """« 50 000 - 60 000 € » → [50000, 60000] ; « entre 45 et 55k » →
+    [45000, 55000] (a « k » anywhere applies to the small numbers)."""
+    found = [(int(re.sub(r"\D", "", digits)), bool(k)) for digits, k in NUMBER_RE.findall(text)]
+    thousands = any(k for _, k in found)
+    return [v * 1000 if k or (thousands and v < 1000) else v for v, k in found if v]
+
+
+def option_range(option: str) -> tuple[float, float] | None:
+    values = amounts(option)
+    folded = fold(option)
+    if len(values) >= 2:
+        return float(min(values)), float(max(values))
+    if len(values) == 1:
+        if re.search(r"(plus de|au dela|superieur|more than|over|above|>|\+)", folded):
+            return float(values[0]), float("inf")
+        if re.search(r"(moins de|inferieur|less than|under|below|<)", folded):
+            return 0.0, float(values[0])
+    return None
+
+
+def salary_answer(question: Question, amount: int | None) -> str | None:
+    """The answer to a salary question from the candidate's expectation, or
+    None (not a salary question, no amount, monthly, or no option fits)."""
+    if amount is None or reusable(question) or NOT_ANNUAL_RE.search(question.key):
+        return None
+    if not question.options:
+        return str(amount)
+    fitting = [o for o in question.options if (r := option_range(o)) and r[0] <= amount <= r[1]]
+    return fitting[0] if len(fitting) == 1 else None
 
 
 class AnswerMemory:
@@ -191,14 +234,23 @@ def validate(question: Question, value: str, chunk_id: str, quote: str, profile:
 
 def answer_questions(questions: list[Question], *, profile: Profile, zone: str, offer_title: str,
                      given: dict[str, str], memory: AnswerMemory, runner: Runner | None,
-                     model: str = "sonnet", effort: str = "low") -> Answers:
-    """`given`: applications.answers of this candidature ({key: answer})."""
+                     model: str = "sonnet", effort: str = "low", salary: int | None = None,
+                     replay: dict[str, tuple[str, str]] | None = None) -> Answers:
+    """`given`: applications.answers of this candidature ({key: answer}).
+    `salary`: the annual expectation for the offer's country (identity.yaml).
+    `replay`: what the trial answered ({key: (value, source)}, TrialMemo)."""
     result = Answers()
     left: list[Question] = []
+    replay = replay or {}
     for q in questions:
         mine = given.get(q.key)
+        before = replay.get(q.key)
         if mine is not None and (not q.options or mine in q.options):
             result.answered.append(Answer(q, mine, "candidature"))
+        elif before is not None and (not q.options or before[0] in q.options):
+            result.answered.append(Answer(q, before[0], before[1]))
+        elif (expected := salary_answer(q, salary)) is not None:
+            result.answered.append(Answer(q, expected, SALARY_SOURCE))
         elif (remembered := memory.get(q)) is not None:
             result.answered.append(Answer(q, remembered, "memoire"))
         elif not q.options:
@@ -226,6 +278,36 @@ def answer_questions(questions: list[Question], *, profile: Profile, zone: str, 
     order = {q.key: i for i, q in enumerate(questions)}
     result.missing.sort(key=lambda q: order[q.key])    # asked in the form's order
     return result
+
+
+class TrialMemo:
+    """What a trial decided, replayed by the real run (session 32): the ✅
+    sends the values the notification showed, not a fresh decision of the
+    model. Kept in the dossier's folder (applications/<job_id>/essai.json,
+    outside git): {"answers": {key: [value, source]}, "mappings": {page
+    signature: {field key: source}}}."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = folder / "essai.json"
+        self.data: dict = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+
+    def given(self) -> dict[str, tuple[str, str]]:
+        return {k: tuple(v) for k, v in (self.data.get("answers") or {}).items()}
+
+    def keep_answers(self, answers: Answers) -> None:
+        self.data.setdefault("answers", {}).update({a.question.key: [a.value, a.source] for a in answers.answered})
+        self._save()
+
+    def mapping(self, signature: str) -> dict[str, str] | None:
+        return (self.data.get("mappings") or {}).get(signature)
+
+    def keep_mapping(self, signature: str, mapping: dict[str, str]) -> None:
+        self.data.setdefault("mappings", {})[signature] = mapping
+        self._save()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def to_json(answers: Answers) -> dict:

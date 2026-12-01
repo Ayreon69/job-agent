@@ -47,10 +47,11 @@ def decision_keyboard(job_id: int, files_hash: str, url: str) -> dict:
     ]}
 
 
-def confirm_keyboard(job_id: int, files_hash: str, url: str) -> dict:
+def confirm_keyboard(job_id: int, files_hash: str, url: str, sends: bool = False) -> dict:
     """Second step of ✅: a stray tap on a phone validates nothing."""
+    text = "✅ Confirmer : envoyer la candidature" if sends else "✅ Confirmer : valider ce CV et cette lettre"
     return {"inline_keyboard": [
-        [{"text": "✅ Confirmer : valider ce CV et cette lettre", "callback_data": callback("yes", job_id, files_hash)}],
+        [{"text": text, "callback_data": callback("yes", job_id, files_hash)}],
         [{"text": "↩ Annuler", "callback_data": callback("back", job_id, files_hash)},
          {"text": "🔗 Voir l'offre", "url": url}],
     ]}
@@ -62,23 +63,69 @@ def retry_keyboard(job_id: int, files_hash: str) -> dict:
                                   "callback_data": callback("rl", job_id, files_hash)}]]}
 
 
-SubmitMode = tuple[str, bool] | None   # (submitter name, dry_run), None: no submitter for the channel
+def send_keyboard(job_id: int, files_hash: str) -> dict:
+    """Under a trial run on an already validated dossier (dashboard, or no
+    trial before the ✅): the real send, once the captures are seen."""
+    return {"inline_keyboard": [[{"text": "📨 Envoyer", "callback_data": callback("go", job_id, files_hash)}]]}
 
 
-def after_approval(mode: SubmitMode) -> str:
+SubmitMode = tuple[str, bool] | None   # (submitter name, trial only), None: no submitter for the channel
+SALARY_SOURCE = "profil:pretentions"   # apply.submit.answers.SALARY_SOURCE (the bot does not import the submitters)
+SWISS = ("suisse_romande", "suisse_autre")
+
+
+def sends_on_approval(mode: SubmitMode, trial: dict | None) -> bool:
+    """✅ sends for real only after a trial that filled the form up to its
+    sending button (session 32, ADR-015)."""
+    return (mode is not None and not mode[1] and trial is not None and trial.get("event") == "essai_soumission"
+            and trial.get("outcome") == "essai")
+
+
+def after_approval(mode: SubmitMode, trial: dict | None = None) -> str:
     """What ✅ will lead to, said before the click (ADR-015: the gesture is
     made knowing what it triggers)."""
     if mode is None:
         return "✅ valide ces deux PDF. Pas de soumetteur pour ce canal : tu les enverras toi-même."
-    name, dry_run = mode
-    if dry_run:
-        return (f"✅ valide ces deux PDF, puis le soumetteur {_e(name)} fait un essai : formulaire rempli, "
-                "captures, rien n'est envoyé.")
-    return f"✅ valide ces deux PDF <b>et les envoie</b> via {_e(name)}."
+    name, only_trials = mode
+    if sends_on_approval(mode, trial):
+        return f"✅ <b>envoie la candidature</b> via {_e(name)} : ces deux PDF et les valeurs ci-dessus."
+    if trial is None:
+        return f"✅ valide ces deux PDF. L'essai de {_e(name)} n'a pas pu se faire : tu les enverras toi-même."
+    if only_trials and trial.get("outcome") == "essai":
+        return (f"✅ valide ces deux PDF. {_e(name)} est en essai seul (SUBMIT_TRIAL_ONLY) : "
+                "tu les enverras toi-même.")
+    return "✅ valide ces deux PDF. L'essai s'est arrêté avant l'envoi : tu les enverras toi-même."
 
 
-def notification(app: dict, mode: SubmitMode = None) -> str:
-    """The dossier to decide on. `app` is a row of storage.applications.to_notify."""
+def filled_lines(filled: list[dict], limit: int = 15) -> list[str]:
+    """Every value typed in the candidate's name, with where it comes from."""
+    lines = [f"• {_e(f['name'])} : {_e(_cut(f.get('value') or '', 70))} <i>({_e(f.get('source') or '')})</i>"
+             for f in filled[:limit]]
+    return lines + ([f"• … et {len(filled) - limit} autre(s) (captures)"] if len(filled) > limit else [])
+
+
+def trial_lines(trial: dict | None, zone: str | None) -> list[str]:
+    """The trial run before the notification: what it filled, or why it stopped."""
+    if trial is None:
+        return []
+    name = _e(trial.get("soumetteur") or "soumetteur")
+    filled = trial.get("filled") or []
+    if trial.get("outcome") == "essai":
+        lines = ["", f"🧪 <b>Essai {name}</b> : formulaire rempli jusqu'au bouton d'envoi, rien envoyé "
+                     "(captures jointes)."]
+    else:
+        lines = ["", f"🧪 <b>Essai {name}</b> : arrêté avant l'envoi : {_e(_cut(trial.get('reason') or '', 200))}"]
+    currency = "CHF" if zone in SWISS else "€"
+    lines += [f"💶 <b>Prétentions annoncées</b> : {_e(f.get('value'))} {currency} brut annuel"
+              for f in filled if f.get("source") == SALARY_SOURCE]
+    if filled:
+        lines += ["<b>Valeurs saisies</b> :", *filled_lines(filled)]
+    return lines
+
+
+def notification(app: dict, mode: SubmitMode = None, trial: dict | None = None) -> str:
+    """The dossier to decide on. `app` is a row of storage.applications.to_notify;
+    `trial` the trial run on its files (storage.applications.last_trial)."""
     strengths = [m.get("skill") for m in (app.get("matches") or []) if m.get("skill")][:2]
     gaps = [g for g in (app.get("gaps") or []) if g.get("skill")]
     fact = (app.get("dossier") or {}).get("company_fact") or {}
@@ -99,17 +146,16 @@ def notification(app: dict, mode: SubmitMode = None) -> str:
         lines.append(f"<b>Accroche</b> : « {_e(_cut(fact['quote'], 220))} »")
     if (app.get("dossier") or {}).get("injection_suspected"):
         lines += ["", "⚠️ Possible consigne cachée dans l'offre : relis l'offre avant de valider."]
-    lines += ["", f"<i>{after_approval(mode)}</i>"]
+    lines += trial_lines(trial, app.get("geography_zone"))
+    lines += ["", f"<i>{after_approval(mode, trial)}</i>"]
     return "\n".join(lines)
 
 
-def decided(app_title: str, status: str, destination: str | None, url: str, mode: SubmitMode = None) -> str:
-    """What the notification becomes once decided (buttons removed)."""
-    if status == "validee" and mode is not None:
-        name, dry_run = mode
-        return (f"✅ <b>Validée</b> : {_e(app_title)}\n\n"
-                + (f"Essai du soumetteur {_e(name)} en cours (rien n'est envoyé)" if dry_run
-                   else f"Envoi via {_e(name)} en cours") + " : je te dis ce qu'il a fait.")
+def decided(app_title: str, status: str, destination: str | None, url: str, sender: str | None = None) -> str:
+    """What the notification becomes once decided (buttons removed).
+    `sender`: the submitter that sends it now, None if nothing is sent."""
+    if status == "validee" and sender:
+        return f"✅ <b>Validée</b> : {_e(app_title)}\n\nEnvoi via {_e(sender)} en cours : je te dis ce qu'il a fait."
     if status == "validee":
         link = destination if destination and destination.startswith("http") else url
         return (f"✅ <b>Validée</b> : {_e(app_title)}\n\nRien n'est parti : envoie les PDF toi-même "
@@ -128,30 +174,35 @@ def submission(report, url: str) -> str:
     if report.refused:
         return f"⏸ <b>Pas de soumission automatique</b> : {title}\n{_e(report.refused)}\n\n{manual}"
     r = report.result
-    filled = [f"• {_e(f.name)} ← {_e(f.source)}" for f in r.filled]
+    filled = filled_lines([{"name": f.name, "value": f.value, "source": f.source} for f in r.filled], 30)
+    if r.outcome == "questions":
+        then = ("je refais l'essai puis je t'envoie le dossier" if report.trial
+                else "je reprends la candidature dès que tout est répondu")
+        return (f"❓ <b>{len(r.questions)} question(s)</b> pour {title} ({_e(report.submitter)}) : le profil ne "
+                f"permet pas d'y répondre. Réponds ci-dessous ; {then} (rien n'a été envoyé). Tes réponses "
+                "resservent pour les mêmes questions ailleurs.")
     if report.dry_run:
         head = f"🧪 <b>Essai {_e(report.submitter)}</b> : {title}\nRien n'a été envoyé."
         verdict = ("Formulaire rempli jusqu'au bouton d'envoi : voir les captures." if r.outcome == "essai"
-                   else f"En mode réel, il se serait arrêté : {_e(r.reason)}")
+                   else f"Il s'est arrêté avant l'envoi : {_e(r.reason)}")
         lines = [head, "", verdict]
         if filled:
-            lines += ["", "<b>Champs remplis</b> :", *filled]
-        key = _e(report.mode_key or report.submitter)
-        lines += ["", f"<i>Pour passer {key} en réel après avoir vu les captures : ajouter {key} à "
-                      f"SUBMIT_REAL dans .env, puis redémarrer le bot. "
-                      f"Cette candidature reste validée : {manual}</i>"]
+            lines += ["", "<b>Valeurs saisies</b> :", *filled]
+        if r.outcome == "essai" and report.trial_only:
+            lines += ["", f"<i>{_e(report.mode_key or report.submitter)} est en essai seul (SUBMIT_TRIAL_ONLY). "
+                          f"{manual}</i>"]
+        elif r.outcome == "essai":
+            lines += ["", "<i>Regarde les captures : 📨 Envoyer l'envoie pour de vrai.</i>"]
+        else:
+            lines += ["", f"<i>{manual}</i>"]
         return "\n".join(lines)
     if r.outcome == "envoyee":
         return "\n".join([f"📨 <b>Envoyée</b> via {_e(report.submitter)} : {title}",
-                          "Preuve : page de confirmation détectée, capture jointe.", "", "<b>Champs remplis</b> :",
+                          "Preuve : réponse du site, capture jointe.", "", "<b>Valeurs saisies</b> :",
                           *filled])
     if r.outcome == "incertain":
         return (f"⚠️ <b>Envoi incertain</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}\n\n"
                 "Vérifie sur le site ou dans tes mails avant toute action : elle ne sera pas renvoyée automatiquement.")
-    if r.outcome == "questions":
-        return (f"❓ <b>{len(r.questions)} question(s)</b> pour {title} ({_e(report.submitter)}) : le profil ne "
-                "permet pas d'y répondre. Réponds ci-dessous ; je reprends la candidature dès que tout est "
-                "répondu (rien n'a été envoyé). Tes réponses resservent pour les mêmes questions ailleurs.")
     question = f"\n\n❓ {_e(r.question)}" if r.question else ""
     return f"✋ <b>À compléter</b> ({_e(report.submitter)}) : {title}\n{_e(r.reason)}{question}\n\n{manual}"
 

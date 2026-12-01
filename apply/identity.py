@@ -30,6 +30,12 @@ class Identity:
     def address(self, zone: str) -> dict:
         return self.data["addresses"]["suisse" if zone in SWISS_ZONES else "france"]
 
+    def salary(self, zone: str) -> int | None:
+        """Annual gross expectation for the offer's country (€ in France,
+        CHF in Switzerland), or None if the candidate set none."""
+        value = (self.data.get("salary_expectations") or {}).get("suisse" if zone in SWISS_ZONES else "france")
+        return int(value) if value else None
+
     def seniority_years(self, today: date) -> int:
         """Whole years since the first permanent job's start (the profile
         says « 3,5 ans ou plus selon la date de la candidature »)."""

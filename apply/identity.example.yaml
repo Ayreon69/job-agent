@@ -16,6 +16,13 @@ links:
 # CV ni la lettre. Format AAAA-MM-JJ, mis au format du formulaire en Python.
 birth_date: 1990-01-01
 
+# Prétentions annuelles brutes (fixe, à 100 %), en € pour la France, en CHF
+# pour la Suisse : réponse aux questions de salaire des formulaires, affichée
+# dans la notification avant ✅. Jamais dans le CV ni la lettre.
+salary_expectations:
+  france: 45000
+  suisse: 90000
+
 addresses:
   france: {line: "69000 Lyon", city: "Lyon"}
   suisse: {line: "1 rue Exemple, 1200 Genève", city: "Genève"}

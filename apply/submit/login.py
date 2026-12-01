@@ -18,6 +18,7 @@ from apply.submit.browser import chrome_exe, profile_dir
 START_PAGES = {
     "hellowork": "https://www.hellowork.com/fr-fr/",
     "jobup": "https://www.jobup.ch/fr/",
+    "linkedin": "https://www.linkedin.com/login",
 }
 
 

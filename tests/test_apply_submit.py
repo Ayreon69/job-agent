@@ -107,18 +107,30 @@ def test_pure() -> None:
                                                            "url": "u"}), "https://ats.test/1")
     check("HelloWork → page de l'offre", target_url({"channel": "hellowork", "destination": None, "url": "u"}), "u")
     fake = FakeSubmitter()
-    os.environ.pop("SUBMIT_REAL", None)
-    check("mode annoncé : essai par défaut", submit_mode({"channel": "hellowork", "url": "https://faux.test/1"}, [fake]),
-          ("faux", True))
-    os.environ["SUBMIT_REAL"] = "faux"
-    check("mode annoncé : réel si listé dans SUBMIT_REAL",
+    os.environ.pop("SUBMIT_TRIAL_ONLY", None)
+    check("mode annoncé : envoi possible par défaut",
           submit_mode({"channel": "hellowork", "url": "https://faux.test/1"}, [fake]), ("faux", False))
-    os.environ.pop("SUBMIT_REAL")
+    os.environ["SUBMIT_TRIAL_ONLY"] = "faux"
+    check("mode annoncé : essai seul si listé dans SUBMIT_TRIAL_ONLY",
+          submit_mode({"channel": "hellowork", "url": "https://faux.test/1"}, [fake]), ("faux", True))
+    os.environ.pop("SUBMIT_TRIAL_ONLY")
     check("mode annoncé : aucun soumetteur", submit_mode({"channel": "externe", "url": "https://autre.test"}, [fake]),
           None)
-    check("notif : ce que fera ✅ (essai)", "rien n'est envoyé" in messages.after_approval(("faux", True)), True)
-    check("notif : ce que fera ✅ (réel)", "<b>et les envoie</b>" in messages.after_approval(("faux", False)), True)
-    check("notif : ce que fera ✅ (pas de soumetteur)", "toi-même" in messages.after_approval(None), True)
+    ok_trial = {"event": "essai_soumission", "outcome": "essai", "soumetteur": "faux",
+                "filled": [{"name": "Prétentions", "value": "47000", "source": "profil:pretentions"}]}
+    stopped = {"event": "essai_soumission", "outcome": "a_completer", "reason": "CAPTCHA", "soumetteur": "faux"}
+    check("notif : ✅ envoie après un essai qui a rempli le formulaire",
+          "<b>envoie la candidature</b>" in messages.after_approval(("faux", False), ok_trial), True)
+    check("notif : essai arrêté, essai impossible, essai seul, pas de soumetteur → envoi à la main",
+          ["toi-même" in messages.after_approval(m, t) for m, t in
+           ((("faux", False), stopped), (("faux", False), None), (("faux", True), ok_trial), (None, None))],
+          [True] * 4)
+    text = messages.notification({"title": "T", "geography_zone": "suisse_romande"}, ("faux", False), ok_trial)
+    check("notif : essai, prétentions en CHF, valeurs saisies avec leur source",
+          ("Essai faux" in text, "47000 CHF brut annuel" in text, "Prétentions : 47000 <i>(profil:pretentions)</i>"
+           in text), (True,) * 3)
+    check("notif : raison de l'arrêt de l'essai", "CAPTCHA" in messages.notification(
+        {"title": "T"}, ("faux", False), stopped), True)
 
 
 def test_storage(dsn: str, folder: Path) -> None:
@@ -160,7 +172,7 @@ def test_storage(dsn: str, folder: Path) -> None:
 def test_run(dsn: str, folder: Path) -> None:
     common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
     fake = FakeSubmitter(outcome="envoyee", proof={"confirmation": "Merci", "capture": "1-avant.png"})
-    os.environ.pop("SUBMIT_REAL", None)
+    os.environ.pop("SUBMIT_TRIAL_ONLY", None)
     with connect(dsn) as conn:
         a = _job(conn, "r1", "BI Analyst")
         _validated(conn, folder, a)
@@ -189,7 +201,7 @@ def test_run(dsn: str, folder: Path) -> None:
 
     r = submit_application(a, submitters=[fake], **common)
     given, dry = fake.calls[-1]
-    check("essai par défaut : dossier transmis, statut inchangé",
+    check("validée sans essai réussi : cette course est un essai, statut inchangé",
           (dry, given.candidate.email, given.letter_text, r.result.outcome, r.status),
           (True, "camille@example.test", "Madame, Monsieur,", "essai", "validee"))
     with connect(dsn) as conn:
@@ -198,7 +210,6 @@ def test_run(dsn: str, folder: Path) -> None:
           trace[-1]["filled"][0]["source"], trace[-1]["captures"]),
           (["soumission_refusee", "essai_soumission"], "profil:email", ["1-avant.png"]))
 
-    os.environ["SUBMIT_REAL"] = "faux"
     os.environ["SUBMIT_DAILY_CAP"] = "1"
     r = submit_application(a, submitters=[fake], **common)
     check("mode réel mais plafond atteint (1 envoi aujourd'hui) → refusée", ("plafond" in (r.refused or ""),
@@ -206,6 +217,10 @@ def test_run(dsn: str, folder: Path) -> None:
     os.environ["SUBMIT_DAILY_CAP"] = "5"
     r = submit_application(a, submitters=[fake], force_dry_run=True, **common)
     check("--essai force un essai même en mode réel", (r.dry_run, r.status), (True, "validee"))
+    os.environ["SUBMIT_TRIAL_ONLY"] = "faux"
+    r = submit_application(a, submitters=[fake], **common)
+    check("SUBMIT_TRIAL_ONLY : jamais d'envoi réel", (r.dry_run, r.trial_only, r.status), (True, True, "validee"))
+    os.environ.pop("SUBMIT_TRIAL_ONLY")
     r = submit_application(a, submitters=[fake], **common)
     check("mode réel : envoyee avec preuve", (r.dry_run, r.status), (False, "envoyee"))
 
@@ -216,10 +231,21 @@ def test_run(dsn: str, folder: Path) -> None:
     with connect(dsn) as conn:
         e = _job(conn, "r5", "Data Engineer")
         _validated(conn, folder, e)
+    submit_application(e, submitters=[fake], **common)        # the trial that makes the next run real
     r = submit_application(e, submitters=[Crashing()], **common)
     check("soumetteur qui plante en réel → incertain, a_completer", (r.result.outcome, r.status),
           ("incertain", "a_completer"))
-    os.environ.pop("SUBMIT_REAL")
+
+    # The trial before the notification: on an en_attente dossier, status unchanged.
+    r = submit_application(p, trial=True, submitters=[fake], **common)
+    with connect(dsn) as conn:
+        row = get_application(conn, p)
+    check("essai avant notification : en_attente, tracé en mode essai sur ces fichiers",
+          (r.dry_run, r.trial, row["status"], row["trace"][-1]["event"], row["trace"][-1]["mode"],
+           row["trace"][-1]["files_hash"] == row["files_hash"]),
+          (True, True, "en_attente", "essai_soumission", "essai", True))
+    r = submit_application(c, trial=True, submitters=[fake], **common)
+    check("essai : même poste déjà envoyé → refusé aussi", "déjà envoyée" in (r.refused or ""), True)
     os.environ.pop("SUBMIT_DAILY_CAP")
 
 
@@ -245,42 +271,98 @@ class FakeTelegram:
 
 
 def test_bot(dsn: str, folder: Path) -> None:
-    fake = FakeSubmitter()
+    fake = FakeSubmitter(outcome="envoyee", proof={"confirmation": "Merci", "capture": "1-avant.png"})
     common = {"connect": lambda: connect(dsn), "applications_dir": folder, "identity": IDENTITY}
     tg = FakeTelegram()
     bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
               lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
-              submit=lambda job_id: submit_application(job_id, submitters=[fake], **common),
+              submit=lambda job_id, trial=False: submit_application(job_id, trial=trial, submitters=[fake], **common),
               submit_mode=lambda app: submit_mode(app, [fake]))
+    click = lambda action, job, h: bot.handle({"update_id": 1, "callback_query": {
+        "id": "cb", "data": messages.callback(action, job, h), "from": {"id": OWNER},
+        "message": {"message_id": 5, "chat": {"id": OWNER}}}})
+    bot.notify_pending()          # dossiers left en_attente by the tests above
+    bot.wait_submissions(30)
+    bot.tick()
+    tg.calls.clear()
     with connect(dsn) as conn:
         a = _job(conn, "b1", "Data Analyst bot")
         h = _validated(conn, folder, a, approve_it=False)
     bot.notify_pending()
-    notif = [c for c in tg.calls if c[0] == "message"][-1][1][0]
-    check("notif : annonce l'essai du soumetteur", "le soumetteur faux fait un essai" in notif, True)
+    check("soumetteur pour ce canal : l'essai d'abord, pas encore de notification", tg.calls, [])
+    bot.wait_submissions(30)
+    bot.tick()
+    check("essai fini : PDF, captures de l'essai, puis la notification", [c[0] for c in tg.calls],
+          ["documents", "documents", "message"])
+    notif = tg.calls[-1][1][0]
+    check("notification : essai, valeurs saisies, ✅ envoie", ("Essai faux" in notif, "camille@example.test" in notif,
+                                                             "<b>envoie la candidature</b>" in notif), (True,) * 3)
+    check("captures de l'essai jointes", tg.calls[1][1][0], ["1-avant.png"])
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    check("essai : en_attente, rien envoyé", ([e["event"] for e in row["trace"]][-2:], row["status"],
+                                             len(fake.calls), fake.calls[0][1]),
+          (["essai_soumission", "notif_telegram"], "en_attente", 1, True))
     tg.calls.clear()
-    bot.handle({"update_id": 1, "callback_query": {"id": "cb", "data": messages.callback("yes", a, h),
-                                                   "from": {"id": OWNER},
-                                                   "message": {"message_id": 5, "chat": {"id": OWNER}}}})
-    check("✅ confirmé : message « essai en cours »", "Essai du soumetteur faux en cours" in tg.calls[0][1][0], True)
+    bot.notify_pending()
+    check("pas de second essai ni de seconde notification", (tg.calls, len(fake.calls)), ([], 1))
+    click("ok", a, h)
+    check("✅ : la confirmation dit qu'elle envoie", tg.calls[0][0] == "markup", True)
+    tg.calls.clear()
+    click("yes", a, h)
+    check("✅ confirmé : envoi en cours", "Envoi via faux en cours" in tg.calls[0][1][0], True)
     bot.wait_submissions(30)
     tg.calls.clear()
     bot.tick()
-    check("essai terminé : compte rendu puis captures", [c[0] for c in tg.calls], ["message", "documents"])
-    report = tg.calls[0][1][0]
-    check("compte rendu : rien envoyé, champs et sources, comment passer en réel",
-          ("Rien n'a été envoyé" in report, "Email ← profil:email" in report, "ajouter faux à SUBMIT_REAL" in report), (True,) * 3)
-    check("captures jointes", tg.calls[1][1][0], ["1-avant.png"])
+    with connect(dsn) as conn:
+        row = get_application(conn, a)
+    check("envoyée pour de vrai, compte rendu et capture", (row["status"], fake.calls[-1][1], [c[0] for c in tg.calls],
+                                                            "Envoyée" in tg.calls[0][1][0]),
+          ("envoyee", False, ["message", "documents"], True))
+
+    # No submitter for the channel: notified at once, ✅ sends nothing.
+    with connect(dsn) as conn:
+        m = _job(conn, "b2", "Data Analyst LinkedIn")
+        hm = _validated(conn, folder, m, approve_it=False)
+        conn.execute("UPDATE jobs SET url = 'https://autre.test/2' WHERE id = %s", (m,))
+    tg.calls.clear()
+    bot.notify_pending()
+    check("sans soumetteur : notification tout de suite, envoi à la main",
+          ([c[0] for c in tg.calls], "toi-même" in tg.calls[-1][1][0], len(fake.calls)),
+          (["documents", "message"], True, 2))
+    tg.calls.clear()
+    click("yes", m, hm)
+    check("✅ sans soumetteur : validée, rien lancé", ("Rien n'est parti" in tg.calls[0][1][0], len(bot._submissions)),
+          (True, 0))
+
     tg.calls.clear()
     bot.handle({"update_id": 2, "message": {"text": "/soumettre abc", "chat": {"id": OWNER}, "from": {"id": OWNER}}})
     check("/soumettre sans numéro : usage", "Usage" in tg.calls[0][1][0], True)
+
+    # Validated elsewhere (dashboard), no trial: /soumettre runs one, then 📨 sends.
+    with connect(dsn) as conn:
+        b = _job(conn, "b3", "Data Analyst dashboard")
+        hb = _validated(conn, folder, b)
     tg.calls.clear()
-    bot.handle({"update_id": 3, "message": {"text": f"/soumettre {a}", "chat": {"id": OWNER},
+    bot.handle({"update_id": 3, "message": {"text": f"/soumettre {b}", "chat": {"id": OWNER},
                                             "from": {"id": OWNER}}})
     bot.wait_submissions(30)
     bot.tick()
-    check("/soumettre : relance l'essai d'un dossier validé", [c[0] for c in tg.calls], ["message", "message",
-                                                                                          "documents"])
+    report = [c for c in tg.calls if c[0] == "message"][-1][1]
+    check("/soumettre sans essai réussi : un essai, puis le bouton 📨",
+          ("Rien n'a été envoyé" in report[0], [x["text"] for x in report[1]["inline_keyboard"][0]], fake.calls[-1][1]),
+          (True, ["📨 Envoyer"], True))
+    tg.calls.clear()
+    click("go", b, hb)
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, b)
+    check("📨 : envoi tracé puis réel", (row["status"], "envoi_demande" in [e["event"] for e in row["trace"]],
+                                         fake.calls[-1][1]), ("envoyee", True, False))
+    tg.calls.clear()
+    click("go", b, hb)
+    check("📨 une seconde fois : refusé", (len(bot._submissions), "Pas d'envoi" in tg.calls[-1][1][0]), (0, True))
 
 
 def test_hellowork() -> None:
@@ -404,7 +486,7 @@ def test_questions_flow(dsn: str, folder: Path) -> None:
     tg = FakeTelegram()
     bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
               lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
-              submit=lambda job_id: submit_application(job_id, submitters=[asking], **common),
+              submit=lambda job_id, trial=False: submit_application(job_id, trial=trial, submitters=[asking], **common),
               submit_mode=lambda app: submit_mode(app, [asking]), answer_memory=AnswerMemory(folder / "mem.yaml"))
     with connect(dsn) as conn:
         a = _job(conn, "q1", "Data Analyst Genève")
@@ -440,6 +522,35 @@ def test_questions_flow(dsn: str, folder: Path) -> None:
     click(first)
     check("bouton d'une question déjà close : périmé", tg.calls[-1][1][0], "Question périmée.")
 
+    # Before the notification: the trial's questions come first, then the dossier.
+    with connect(dsn) as conn:
+        n = _job(conn, "q2", "Data Scientist Genève")
+        _validated(conn, folder, n, approve_it=False)
+    tg.calls.clear()
+    bot.notify_pending()
+    bot.wait_submissions(30)
+    bot.tick()
+    sent = [c[1] for c in tg.calls if c[0] == "message"]
+    check("essai arrêté sur des questions : questions posées, pas encore de notification",
+          (len(sent), "je refais l'essai" in sent[0][0], any(m[1] and "inline_keyboard" in m[1] and
+                                                              m[1]["inline_keyboard"][0][0]["text"] == "✅ Postuler"
+                                                              for m in sent)), (3, True, False))
+    tg.calls.clear()
+    bot.notify_pending()
+    check("en attente des réponses : rien relancé", (tg.calls, len(asking.calls)), ([], 3))
+    with connect(dsn) as conn:
+        row = get_application(conn, n)
+    for i, q in enumerate(pending_questions(row)):
+        click(messages.answer_callback(n, i, 1))
+    bot.wait_submissions(30)
+    bot.tick()
+    with connect(dsn) as conn:
+        row = get_application(conn, n)
+    notif = [c[1] for c in tg.calls if c[0] == "message"][-1]
+    check("réponses reçues : nouvel essai puis la notification, toujours en_attente",
+          (len(asking.calls), row["status"], notif[1]["inline_keyboard"][0][0]["text"], "envoie la candidature"
+           in notif[0]), (4, "en_attente", "✅ Postuler", True))
+
 
 def test_retry(dsn: str, folder: Path) -> None:
     from storage.applications import reopen_for_retry, retry_blocker
@@ -459,14 +570,22 @@ def test_retry(dsn: str, folder: Path) -> None:
     tg = FakeTelegram()
     bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state.json", lambda: {},
               lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
-              submit=lambda job_id: submit_application(job_id, submitters=[sub], **common),
+              submit=lambda job_id, trial=False: submit_application(job_id, trial=trial, submitters=[sub], **common),
               submit_mode=lambda app: submit_mode(app, [sub]))
-    os.environ["SUBMIT_REAL"] = "faux"
+    def tried(job: int) -> None:
+        """A trial that filled the form on the validated files: runs are real."""
+        with connect(dsn) as conn:
+            record_submission(conn, job, submitter="faux", dry_run=True,
+                              files_hash=get_application(conn, job)["files_hash"],
+                              result={"outcome": "essai", "reason": "rempli"})
+
     say = lambda text: bot.handle({"update_id": 5, "message": {"text": text, "chat": {"id": OWNER},
                                                                "from": {"id": OWNER}}})
     with connect(dsn) as conn:
         a = _job(conn, "rl1", "Data Analyst relance")
         h = _validated(conn, folder, a)
+    tried(a)
+    with connect(dsn) as conn:
         check("resoumission : une candidature validée ne se resoumet pas", "statut validee" in retry_blocker(
             get_application(conn, a)), True)
 
@@ -497,6 +616,7 @@ def test_retry(dsn: str, folder: Path) -> None:
     with connect(dsn) as conn:
         b = _job(conn, "rl2", "Data Analyst relance 2")
         _validated(conn, folder, b)
+    tried(b)
     sub.results = [SubmissionResult("a_completer", "session expirée"), SubmissionResult("a_completer", "encore")]
     say(f"/soumettre {b}")
     bot.wait_submissions(30)
@@ -516,6 +636,8 @@ def test_retry(dsn: str, folder: Path) -> None:
         _validated(conn, folder, c)
         d = _job(conn, "rl4", "Data Analyst déjà envoyée")
         _validated(conn, folder, d)
+    tried(c)
+    tried(d)
     sub.results = [SubmissionResult("incertain", "clic sans confirmation"),
                    SubmissionResult("a_completer", "le site l'affiche déjà envoyée", retryable=False)]
     for job in (c, d):
@@ -542,7 +664,6 @@ def test_retry(dsn: str, folder: Path) -> None:
         conn.execute("UPDATE applications SET files_hash = 'autre' WHERE job_id = %s", (b,))
         check("dossier changé depuis la validation : pas de resoumission",
               "dossier a changé" in retry_blocker(get_application(conn, b)), True)
-    os.environ.pop("SUBMIT_REAL")
 
 
 def test_typed_answers(dsn: str, folder: Path) -> None:
@@ -566,7 +687,7 @@ def test_typed_answers(dsn: str, folder: Path) -> None:
     tg = FakeTelegram()
     bot = Bot(tg, OWNER, lambda: connect(dsn), folder, folder / ".bot_state_typed.json", lambda: {},
               lambda: datetime(2026, 11, 30, 8, 0, tzinfo=ZoneInfo("Europe/Paris")),
-              submit=lambda job_id: submit_application(job_id, submitters=[sub], **common),
+              submit=lambda job_id, trial=False: submit_application(job_id, trial=trial, submitters=[sub], **common),
               submit_mode=lambda app: submit_mode(app, [sub]), answer_memory=AnswerMemory(folder / "mem_typed.yaml"))
     with connect(dsn) as conn:
         a = _job(conn, "ty1", "Data Analyst typé")

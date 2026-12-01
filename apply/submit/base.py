@@ -84,7 +84,7 @@ class SubmissionResult:
 
 
 class Submitter(Protocol):
-    name: str      # also the switch to real mode: SUBMIT_REAL=hellowork,...
+    name: str      # also the switch to keep it in trials: SUBMIT_TRIAL_ONLY=hellowork,...
 
     def can_handle(self, url: str) -> bool: ...   # an e-mail channel will get "mailto:<address>"
 
