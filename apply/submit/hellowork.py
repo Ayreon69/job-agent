@@ -43,7 +43,9 @@ MESSAGE_MAX = 2900
 KNOWN_FIELDS = {"FunnelId", "Firstname", "LastName", "emailReadonly", "Email", "JweHashResume", "ResumeName",
                 "uploaderApp", "uploaderType", "upload", "cover-letter-collapse-funnel", "MotivationLetter"}
 SIGNED_OUT_MARK = "HasAcceptedCGU"
-CAPTCHA_MARKS = ("g-recaptcha", "hcaptcha", "cf-turnstile", "captcha-delivery", "geo.captcha", "datadome",
+# « challenges.cloudflare.com/turnstile »: Turnstile loaded by script, no
+# widget in the page (Workable, 6703: the send stuck on « Submitting… »).
+CAPTCHA_MARKS = ("g-recaptcha", "hcaptcha", "cf-turnstile", "challenges.cloudflare.com/turnstile", "captcha-delivery", "geo.captcha", "datadome",
                  "frc-captcha", "friendlycaptcha", "mtcaptcha", "funcaptcha", "arkoselabs")
 CONFIRMATION = re.compile(r"candidature (a bien été |a été |est )?(envoyée|transmise)|merci pour votre candidature",
                           re.IGNORECASE)

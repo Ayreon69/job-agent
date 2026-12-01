@@ -336,6 +336,9 @@ def test_browser(tmp: Path) -> None:
               (r.outcome, "applications_ko → 500" in r.reason), ("incertain", True))
     finally:
         server.shutdown()
+    check("anti-robot Turnstile chargé par script seul (Workable) reconnu",
+          captcha_in('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js"></script>'),
+          "challenges.cloudflare.com/turnstile")
     check("anti-robot FriendlyCaptcha reconnu", captcha_in('<div class="frc-captcha" data-sitekey="x"></div>'),
           "frc-captcha")
 
