@@ -360,11 +360,14 @@ class LinkedInSubmitter:
     def _send(self, page, submit: str, capture, result) -> SubmissionResult:
         self._clicked = True
         page.locator(f"{DIALOG} button", has_text=re.compile(f"^{re.escape(submit)}$")).first.click()
+        # The confirmation modal sits in a shadow root (seen on the first real
+        # send, 6907): body.innerText misses it, a locator pierces it.
+        confirm = page.get_by_text(CONFIRM_RE)
         text = ""
         for _ in range(8):
             page.wait_for_timeout(2000)
-            text = page.inner_text("body")
-            if CONFIRM_RE.search(text):
+            if confirm.count():
+                text = confirm.first.inner_text()
                 break
         shot = capture(page, "apres-envoi")
         if (m := CONFIRM_RE.search(text)):
