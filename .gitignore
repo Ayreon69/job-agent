@@ -36,16 +36,16 @@ Thumbs.db
 .idea/
 
 # Anciennes analyses en fichiers (avant la session 20, elles sont en base)
-orchestrator/runs/
+core/orchestrator/runs/
 
 # Profil personnel : jamais versionné (injecté en CI depuis un secret)
-scoring/profile/
+core/scoring/profile/
 
 # Sorties locales de scoring/eval (titres d’offres, verdicts personnels)
 eval_report*.md
 replay*.jsonl
 
-# Postgres embarqué des tests (tests/db_fixture.py)
+# Postgres embarqué des tests (core/storage/testdb.py)
 .pgtest/
 
 # Dossiers de candidature (CV, lettres, traces) : personnels, jamais versionnés

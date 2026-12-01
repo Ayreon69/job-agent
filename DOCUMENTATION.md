@@ -50,6 +50,26 @@ depuis la session 25.
 
 ## 2. Vue d'ensemble de l'architecture
 
+**Deux dossiers (session 33).** `core/` porte le job agent de base
+(`scraper/`, `scoring/`, `generation/`, `orchestrator/`, `api/`, `storage/`,
+le profil dans `core/scoring/profile/`) : c'est lui qui tourne en CI et sur
+Render. `candidatures/` porte l'automatisation (`apply/`, `apply/submit/`,
+`bot/`, les données dans `candidatures/applications/`) : seulement sur le PC
+du candidat. `candidatures/` importe `core/` (base, profil), jamais
+l'inverse. Les chemins de modules cités plus bas (`storage/db.py`,
+`apply/prepare.py`…) se lisent dans leur dossier.
+
+Les imports ne portent pas le nom du dossier (`from storage.db import …`,
+`from apply.prepare import …`) : les deux dossiers sont des **racines de
+sources** sur le chemin Python. Localement, le fichier
+`.venv/Lib/site-packages/job_agent.pth` les ajoute, en chemins relatifs
+(`../../../core`, `../../../candidatures`), donc indépendants de
+l'emplacement du dépôt ; à recréer si le `.venv` est recréé. En CI
+`PYTHONPATH=core`, dans Docker `PYTHONPATH=/app/core:/app/candidatures`.
+Pourquoi pas `from core.storage…` : des centaines d'imports et de chaînes
+`python -m` à réécrire pour le même résultat, et un risque de casse sans
+gain fonctionnel.
+
 Le projet est un pipeline linéaire en 4 étapes, orchestré par un cinquième
 module qui prend de vraies décisions sur le déroulement (re-scraping,
 statuts, gestion d'échec) plutôt que d'enchaîner les étapes sans condition.
@@ -470,7 +490,7 @@ une offre jobup sans signal français ou étranger est romande (session 25).
 Retourne un
 `GeographyVerdict` (zone, rang de priorité, autorisation du signal de
 mobilité, méthode de match utilisée) — voir `check_geography_rules_spec.md`
-pour la spec formelle et `tests/test_geography.py` pour les 51 cas testés.
+pour la spec formelle et `core/tests/test_geography.py` pour les 51 cas testés.
 
 **`scoring/llm.py`** — client Mistral minimal, deux fonctions
 (`call_llm`/`call_llm_json`). Gère un contournement d'un bug d'empaquetage
@@ -653,7 +673,7 @@ Points clés :
 - **Mobilité en zone France** : l'analyse ne doit jamais suggérer de
   mettre la mobilité en avant dans la candidature. Le prompt vise plus
   strict, le silence total (le mot et ses synonymes interdits sous toute
-  forme), et `tests/test_generation.py` contrôle ce silence : marge de
+  forme), et `core/tests/test_generation.py` contrôle ce silence : marge de
   sécurité. Une négation (« éviter toute mention de mobilité ») n'est plus
   une violation depuis la session 26 : seul le candidat lit l'analyse,
   rien ne part chez un recruteur.
@@ -1228,31 +1248,31 @@ au pire que l'offre en cours.
 
 | Fichier | Couvre |
 |---|---|
-| `tests/test_geography.py` | `check_geography_rules` — 28 cas (11 de la spec, 6 ajoutés session 11 pour jobup.ch/Suisse romande, 11 en session 19 : correspondance par mot entier et formats de lieu LinkedIn) |
-| `tests/test_generation.py` | Structure du markdown généré (4 sections, ordre), garde-fou anti-fabrication (chevauchement lexical entre `matched_chunk_summary` et le profil source), absence de vocabulaire de mobilité en zone France, fidélité `StructuredAnalysis` ↔ `ScoringResult` |
-| `tests/test_llm_retry.py` | Mécanique du retry/backoff sur 429, en mock (5 cas déterministes : succès après 2 échecs, épuisement, 401 non retenté, timing exact du backoff, quota de la minute épuisé → attente de 61 s) |
-| `tests/test_llm_retry_live.py` | Preuve du retry contre un **vrai** rate limit Mistral (20 appels réels en rafale serrée) — pas un test à lancer en routine (consomme du vrai quota API) |
-| `tests/test_jobup_parsing.py` | Extraction de l'entreprise des cartes jobup (`_card_company`) sur des textes de cartes réels |
-| `tests/test_linkedin_parsing.py` | Cartes de recherche et pages de détail LinkedIn sur du HTML réel (`tests/fixtures/linkedin/`, scripts retirés) : id, URL canonique, entités HTML, contrat/niveau traduits, salaire, description structurée en lignes, filtres stage/ressortissants |
-| `tests/test_cross_source.py` | Doublons entre sources (§5.1) sur les paires réelles de la première collecte LinkedIn (FIA, Talan, Nexthink traduit, piège Chaberton), comparaison des lieux, et 5 scénarios de stockage dans les deux sens sur un schéma Postgres jetable |
-| `tests/test_jobup_dedup.py` | Republications jobup (§5.1) : normalisation des titres, `is_same_offer` sur des descriptions réelles (cas limite 0,891, Senior vs Principal, même intitulé mais autre poste), et 5 scénarios `store_jobup_jobs` sur un schéma Postgres jetable (re-pointage qui garde score/verdict, alias vivant, nouvelle offre vue deux fois, postes distincts, doublons antérieurs) |
-| `tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, archivage (offre, verdict et analyse conservés ; réactivation par `upsert_job`, `mark_seen`, `refresh_job`), import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
-| `tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
-| `tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
-| `tests/test_apply_offer_page.py` | Offre en ligne ou expirée et canal, sur des extraits de pages réelles (`tests/fixtures/offer_pages/`) : HelloWork, jobup natif et externe, e-mail de candidature dans l'offre |
-| `tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
-| `tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
-| `tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
-| `tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, envoi manuel (refusé avant validation, preuve vide, date future ou antérieure au dossier), `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
-| `tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
-| `tests/test_bot.py` | `bot/` sans réseau (faux client Telegram, schéma jetable, horloge simulée) : boutons de 64 octets au plus, échappement, notif seulement si les PDF locaux sont la version en base et une fois par version, autre compte ignoré, ✅ en deux temps, version périmée refusée, validation `telegram` liée à l'empreinte, ❌, lot de 10 h et dossiers notifiés, `/preparer` pendant un lot, récap de 19 h unique, lot rattrapé le lendemain à 22 h |
-| `tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
-| `tests/test_apply_submit.py` | `apply/submit/run.py`, HelloWork et jobup sur des pages synthétiques (`tests/fixtures/`) : garde-fous, essai sans clic, réel avec preuve, questions puis reprise, réponses tapées, resoumission |
-| `tests/test_apply_linkedin.py` | Soumetteur LinkedIn sur des pages synthétiques (`tests/fixtures/linkedin_apply/`) : adresse de l'employeur lue dans le lien, fenêtre « Easy Apply » à étapes (essai sans envoi, questions, prétentions, « Follow » décoché, CV renommé téléversé puis confirmation en réel) |
-| `tests/test_apply_ats.py` | Soumetteur ATS sur des pages synthétiques (`tests/fixtures/ats_apply/`, servies par fichier ou par un serveur local) et un faux modèle : compatibilité source/type, plan de remplissage, consentements, date de naissance au format du champ, mode réel par site, questions, deux étapes, connexion et anti-robot, adresse à suggestions, site sans confirmation (accepté puis vidé → `envoyee`, erreur → incertain) |
+| `core/tests/test_geography.py` | `check_geography_rules` — 28 cas (11 de la spec, 6 ajoutés session 11 pour jobup.ch/Suisse romande, 11 en session 19 : correspondance par mot entier et formats de lieu LinkedIn) |
+| `core/tests/test_generation.py` | Structure du markdown généré (4 sections, ordre), garde-fou anti-fabrication (chevauchement lexical entre `matched_chunk_summary` et le profil source), absence de vocabulaire de mobilité en zone France, fidélité `StructuredAnalysis` ↔ `ScoringResult` |
+| `core/tests/test_llm_retry.py` | Mécanique du retry/backoff sur 429, en mock (5 cas déterministes : succès après 2 échecs, épuisement, 401 non retenté, timing exact du backoff, quota de la minute épuisé → attente de 61 s) |
+| `core/tests/test_llm_retry_live.py` | Preuve du retry contre un **vrai** rate limit Mistral (20 appels réels en rafale serrée) — pas un test à lancer en routine (consomme du vrai quota API) |
+| `core/tests/test_jobup_parsing.py` | Extraction de l'entreprise des cartes jobup (`_card_company`) sur des textes de cartes réels |
+| `core/tests/test_linkedin_parsing.py` | Cartes de recherche et pages de détail LinkedIn sur du HTML réel (`core/tests/fixtures/linkedin/`, scripts retirés) : id, URL canonique, entités HTML, contrat/niveau traduits, salaire, description structurée en lignes, filtres stage/ressortissants |
+| `core/tests/test_cross_source.py` | Doublons entre sources (§5.1) sur les paires réelles de la première collecte LinkedIn (FIA, Talan, Nexthink traduit, piège Chaberton), comparaison des lieux, et 5 scénarios de stockage dans les deux sens sur un schéma Postgres jetable |
+| `core/tests/test_jobup_dedup.py` | Republications jobup (§5.1) : normalisation des titres, `is_same_offer` sur des descriptions réelles (cas limite 0,891, Senior vs Principal, même intitulé mais autre poste), et 5 scénarios `store_jobup_jobs` sur un schéma Postgres jetable (re-pointage qui garde score/verdict, alias vivant, nouvelle offre vue deux fois, postes distincts, doublons antérieurs) |
+| `core/tests/test_storage.py` | `storage/db.py` (upsert insertion/rafraîchissement, champs jamais écrasés, `mark_seen`, contrainte de statut, analyse remplacée puis supprimée en cascade), requête du nettoyage, archivage (offre, verdict et analyse conservés ; réactivation par `upsert_job`, `mark_seen`, `refresh_job`), import SQLite (ids, horodatages UTC, séquence, refus sans `--replace`) |
+| `core/tests/test_eval_metrics.py` | `scoring/eval/metrics.py`, sans base : AUC par les rangs contre la définition par paires (200 tirages avec égalités), valeurs connues, bootstrap reproductible, seuils, bornes des tranches, désaccords limités aux paires mal ordonnées, avertissements du rapport |
+| `core/tests/test_scoring_grounding.py` | Garde-fou d'ancrage de `scoring/agent.py`, hors ligne (LLM et RAG simulés, le faux LLM final invente des matches) : recouvrement lexical (pluriels, mots vides), seuil exact, match nommé avec les mots du profil gardé, match inventé écarté, règle de ton jamais retenue comme preuve, extraction vide → aucun match + drapeau d'incertitude + consigne dans le prompt |
+| `candidatures/tests/test_apply_offer_page.py` | Offre en ligne ou expirée et canal, sur des extraits de pages réelles (`candidatures/tests/fixtures/offer_pages/`) : HelloWork, jobup natif et externe, e-mail de candidature dans l'offre |
+| `candidatures/tests/test_apply_check.py` | Contrôle du dossier et `safety.py` sur un profil synthétique : nombres, outils, notions, phrases niées, niveaux, langues, mobilité, injections |
+| `candidatures/tests/test_apply_render.py` | `identity.py` et le gabarit HTML sur l'identité fictive d'exemple : libellés fr/en, échappement du contenu du modèle, adresse selon la zone, lettre texte |
+| `candidatures/tests/test_apply_generate.py` | `generate.py` avec un faux `claude` : dossier conforme, chiffre d'un autre chunk, mauvais chunk, notion, citation inventée, lettre trop courte ou dans la mauvaise langue, relance avec retour puis succès, deux échecs → erreur |
+| `candidatures/tests/test_applications.py` | `storage/applications.py` sur un schéma jetable : clé de doublon (entreprise anonyme jamais doublon), dossier préparé, validation liée à l'empreinte, régénération qui retire la validation, envoi manuel (refusé avant validation, preuve vide, date future ou antérieure au dossier), `envoyee` jamais réécrite, échec qui garde une validation, contraintes SQL |
+| `candidatures/tests/test_apply_prepare.py` | `apply/prepare.py` de bout en bout avec faux `claude`, fausse page d'offre et faux PDF : ligne `en_attente` et empreinte, doublon entre sources, portes (score, zone, injection), `--force` après validation, échec tracé puis repréparé, `envoyee` jamais refaite, `--local`, `--pending` |
+| `candidatures/tests/test_bot.py` | `bot/` sans réseau (faux client Telegram, schéma jetable, horloge simulée) : boutons de 64 octets au plus, échappement, notif seulement si les PDF locaux sont la version en base et une fois par version, autre compte ignoré, ✅ en deux temps, version périmée refusée, validation `telegram` liée à l'empreinte, ❌, lot de 10 h et dossiers notifiés, `/preparer` pendant un lot, récap de 19 h unique, lot rattrapé le lendemain à 22 h |
+| `core/tests/test_api.py` | Les deux vues de l'API : public (compteurs, pas d'analyse) contre propriétaire (analyse, `no-store`), verdicts 401/200/422/404, `/analyze` 401 puis 503 en lecture seule, candidatures (401 sans jeton, CSP sans script, 409 sur une empreinte périmée ou une double validation, Ignorer, Marquer comme envoyée : 409 avant validation, 422, preuve servie, ni second envoi ni Ignorer ensuite), aucun propriétaire sans `OWNER_TOKEN` |
+| `candidatures/tests/test_apply_submit.py` | `apply/submit/run.py`, HelloWork et jobup sur des pages synthétiques (`candidatures/tests/fixtures/`) : garde-fous, essai sans clic, réel avec preuve, questions puis reprise, réponses tapées, resoumission |
+| `candidatures/tests/test_apply_linkedin.py` | Soumetteur LinkedIn sur des pages synthétiques (`candidatures/tests/fixtures/linkedin_apply/`) : adresse de l'employeur lue dans le lien, fenêtre « Easy Apply » à étapes (essai sans envoi, questions, prétentions, « Follow » décoché, CV renommé téléversé puis confirmation en réel) |
+| `candidatures/tests/test_apply_ats.py` | Soumetteur ATS sur des pages synthétiques (`candidatures/tests/fixtures/ats_apply/`, servies par fichier ou par un serveur local) et un faux modèle : compatibilité source/type, plan de remplissage, consentements, date de naissance au format du champ, mode réel par site, questions, deux étapes, connexion et anti-robot, adresse à suggestions, site sans confirmation (accepté puis vidé → `envoyee`, erreur → incertain) |
 
 Les tests qui ont besoin d'une base créent chacun un schéma Postgres jetable
-(`tests/db_fixture.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un
+(`core/storage/testdb.py`) : sur `TEST_DATABASE_URL` si défini, sinon sur un
 Postgres embarqué démarré par `pgserver` (`pip install pgserver`, sans
 Docker). Ils ne touchent jamais aux tables du schéma public.
 
@@ -1351,7 +1371,7 @@ limite, avec son contexte de découverte :
 - `POST /analyze` est synchrone (bloque ~30-90s), pas de file de tâches en
   arrière-plan — acceptable pour un usage personnel mono-utilisateur,
   deviendrait un problème sous charge concurrente.
-- Le garde-fou anti-fabrication des tests (`tests/test_generation.py`) est
+- Le garde-fou anti-fabrication des tests (`core/tests/test_generation.py`) est
   un contrôle de cohérence lexicale basique (chevauchement de mots-clés),
   pas une vérification sémantique — ne détecterait pas une justification
   qui réutilise des mots du profil dans un sens détourné.
@@ -1421,7 +1441,8 @@ Toujours depuis `job-agent/`, avec l'environnement virtuel dédié.
 .venv/Scripts/python.exe -m storage.migrate_from_sqlite jobs-latest.db --dry-run
 
 # Lancer les tests hors ligne (Postgres jetable : pgserver ou TEST_DATABASE_URL)
-for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot; do .venv/Scripts/python.exe tests/test_$t.py; done
+for t in storage api jobup_dedup cross_source geography jobup_parsing linkedin_parsing llm_retry eval_metrics scoring_grounding preference; do .venv/Scripts/python.exe core/tests/test_$t.py; done
+for t in apply_offer_page apply_check apply_render apply_generate applications apply_prepare bot apply_submit apply_ats apply_linkedin; do .venv/Scripts/python.exe candidatures/tests/test_$t.py; done
 
 # Préparer le dossier de candidature d'une offre (local : CV, lettre, notif.md)
 .venv/Scripts/python.exe -m apply.prepare --job-id 8081

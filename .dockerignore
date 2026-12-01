@@ -11,7 +11,7 @@ __pycache__/
 # The data lives in Postgres (DATABASE_URL), never in the image.
 *.db
 *.sqlite3
-orchestrator/runs/
-scoring/embeddings/chroma/
+core/orchestrator/runs/
+core/scoring/embeddings/chroma/
 .vscode/
 .idea/

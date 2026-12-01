@@ -21,7 +21,7 @@ set -e
 
 if [ "$API_MODE" = "readonly" ]; then
     echo "[entrypoint] API_MODE=readonly — index ChromaDB non construit (jamais interrogé dans ce mode)."
-elif [ ! -d "/app/scoring/embeddings/chroma" ] || [ -z "$(ls -A /app/scoring/embeddings/chroma 2>/dev/null)" ]; then
+elif [ ! -d "/app/core/scoring/embeddings/chroma" ] || [ -z "$(ls -A /app/core/scoring/embeddings/chroma 2>/dev/null)" ]; then
     echo "[entrypoint] Index ChromaDB absent, construction depuis scoring/profile/*.md..."
     python -m scoring.embeddings.build
 else

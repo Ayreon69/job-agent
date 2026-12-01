@@ -37,7 +37,7 @@ def _server_url() -> str:
             import pgserver
         except ImportError:
             raise SystemExit("Tests base de données : définir TEST_DATABASE_URL ou installer pgserver (pip install pgserver).")
-        _server = pgserver.get_server(Path(__file__).resolve().parent.parent / ".pgtest", cleanup_mode="stop")
+        _server = pgserver.get_server(Path(__file__).resolve().parents[2] / ".pgtest", cleanup_mode="stop")
     return _server.get_uri()
 
 

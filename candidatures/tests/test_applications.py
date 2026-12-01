@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import psycopg
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from storage.applications import (
     ApplicationConflict, approve, dedup_key, find_duplicate, get_application, ignore, jobs_without_application,
     list_applications, mark_sent, save_failure, save_prepared,

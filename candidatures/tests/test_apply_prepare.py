@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from test_apply_generate import GOOD, PROFILE
 
 import apply.prepare as prep

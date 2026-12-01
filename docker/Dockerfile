@@ -83,6 +83,9 @@ RUN chmod +x /app/docker/entrypoint.sh
 # 0.0.0.0 — a hardcoded --port 8000 would make Render's own port-detection
 # fail the deploy. $PORT defaults to 8000 here so local `docker run`/
 # `docker-compose up` (no PORT set) behaves exactly as before this change.
+# Two source roots (session 33): core/ (scraping, scoring, API) and
+# candidatures/ (dossiers, submitters, bot); imports stay `scoring.…`, `apply.…`.
+ENV PYTHONPATH=/app/core:/app/candidatures
 ENV PORT=8000
 EXPOSE 8000
 

@@ -3795,3 +3795,32 @@ abandonné à sa demande ; branche supprimée.
 - Connexion aux comptes employeurs existants (point 4) : plus tard.
 - Questions « années d'expérience avec X » : posées au candidat, pas
   encore déduites du profil.
+
+## Session 33 — premiers envois réels, deux dossiers core/ et candidatures/ (2026-12-01)
+
+**Fait :**
+- Premier envoi LinkedIn réel (6907, candidature simplifiée) : parti, CV
+  renommé téléversé, « Follow » décoché ; la confirmation était dans un
+  shadow DOM, lue désormais par un sélecteur Playwright (l'envoi avait été
+  marqué « incertain », puis déclaré envoyé avec la capture).
+- Formulaire Workable (6703) : bouton radio stylé (clic sur le libellé),
+  montant reformaté par le site accepté (100000 → 100,000), astérisque CSS
+  d'une case de consentement obligatoire lu, groupe radio déjà coché à
+  l'arrivée (brouillon restauré) traité comme une question.
+- Réponses de situation suisses corrigées avec le candidat (droit de
+  travailler : oui ; parrainage : non) dans la candidature et la mémoire.
+- Turnstile chargé par script seul reconnu comme anti-robot : l'envoi réel
+  6703 est resté bloqué sur « Submitting… », rien n'est parti ; un tel
+  formulaire s'arrête désormais dès l'essai (`a_completer`).
+- Code réparti en deux dossiers (demande du candidat) : `core/` (pipeline,
+  API, base, profil) et `candidatures/` (dossiers, soumetteurs, bot,
+  données). Imports inchangés, deux racines de sources (`job_agent.pth`
+  dans le `.venv`, `PYTHONPATH` en CI et Docker). Dépôt déplacé dans
+  `Documents/Claude-code/job-agent`.
+
+**Pas fait :**
+- 6703 à envoyer à la main (Turnstile) ; Workable probablement toujours
+  dans ce cas.
+- Questions de préavis ou de disponibilité formulées autrement : seule la
+  formulation exacte déjà répondue est réutilisée ; à déduire du profil
+  (préavis de 3 mois), comme les « années d'expérience avec X ».

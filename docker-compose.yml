@@ -12,7 +12,7 @@ services:
     volumes:
       # Named volume: the ChromaDB index survives `docker compose down`
       # instead of being rebuilt at every start (see docker/entrypoint.sh).
-      - job-agent-chroma:/app/scoring/embeddings/chroma
+      - job-agent-chroma:/app/core/scoring/embeddings/chroma
 
 volumes:
   job-agent-chroma:

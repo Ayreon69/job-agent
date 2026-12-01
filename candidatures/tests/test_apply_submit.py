@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from db_fixture import temp_database
+from storage.testdb import temp_database
 from apply.identity import Identity
 from apply.submit.base import FieldFill, SubmissionInput, SubmissionResult
 from apply.submit.run import candidate_of, submit_application, submit_mode, target_url
