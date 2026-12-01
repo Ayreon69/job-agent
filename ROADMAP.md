@@ -3764,3 +3764,34 @@ automatique après la dernière réponse.
 - Aucun site ATS en réel pour l'instant (`SUBMIT_REAL=hellowork,jobup`).
 - Un envoi incertain ne se rouvre qu'à la main (base) : pas de geste
   « rien n'est parti » dans le bot.
+
+## Session 32 — tout depuis Telegram : essai avant notification, LinkedIn (2026-12-01)
+
+Objectif de l'utilisateur : ne plus rien faire d'autre que cliquer ✅ dans
+Telegram, LinkedIn compris. Suivi des mails (Gmail/Outlook) construit puis
+abandonné à sa demande ; branche supprimée.
+
+**Fait :**
+- Prétentions salariales par pays (`salary_expectations`, hors git ;
+  montants choisis avec l'utilisateur) : réponse aux questions de salaire
+  annuel, option de fourchette qui contient le montant, mensuel toujours
+  demandé ; affichées dans la notification.
+- Essai automatique avant la notification (révision de l'ADR-015) :
+  captures et valeurs saisies dans la notification, ✅ = envoi réel si
+  l'essai a rempli le formulaire sur les mêmes fichiers, questions posées
+  avant ; l'envoi rejoue l'essai (`essai.json`) ; bouton 📨 pour un dossier
+  validé ailleurs ; `SUBMIT_REAL` remplacé par `SUBMIT_TRIAL_ONLY`.
+- Bot : un état local laissé par la fonction retirée empêchait le
+  démarrage ; clés inconnues désormais ignorées.
+- Soumetteur LinkedIn (choix de l'utilisateur : CV téléversé et renommé,
+  lettre seulement si exigée, « Follow » décoché, 5 simplifiées par jour) :
+  lien employeur lu sans clic puis soumetteur ATS ; fenêtre « Easy Apply »
+  à étapes. Lecture des pages réelles sans envoi (4 offres, brouillons
+  supprimés), essais réels : 6907 rempli jusqu'à « Submit application »,
+  6703 adresse Workable lue puis 8 questions de situation.
+
+**Pas fait :**
+- Aucun envoi réel LinkedIn encore : le premier viendra d'un ✅.
+- Connexion aux comptes employeurs existants (point 4) : plus tard.
+- Questions « années d'expérience avec X » : posées au candidat, pas
+  encore déduites du profil.

@@ -188,6 +188,11 @@ voir `DOCUMENTATION.md`.
 - **Essai réussi** (`trial_passed`) — un essai qui a rempli le formulaire
   jusqu'au bouton d'envoi, sur les fichiers validés : la condition d'un
   envoi réel.
+- **Candidature simplifiée** (`linkedin_easy_apply`) — « Easy Apply » de
+  LinkedIn : la candidature se fait dans une fenêtre de LinkedIn, au plus 5
+  envois automatiques par jour.
+- **Lien employeur** (`linkedin_offsite`) — offre LinkedIn dont « Apply »
+  mène au site de l'employeur ; l'adresse est lue dans le lien.
 - **Prétentions** — le salaire annuel brut visé, par pays
   (`salary_expectations`, hors git), réponse aux questions de salaire.
 - **Source d'un champ** — ce qu'un champ de formulaire externe doit

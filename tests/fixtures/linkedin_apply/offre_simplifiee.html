@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Data Scientist | Acme | LinkedIn</title></head>
+<body>
+<!-- Synthetic LinkedIn offer with an Easy Apply dialog (structure seen on
+     linkedin.com, session 32: a <dialog>, steps, « Upload resume » opening a
+     file chooser, « Review » then « Submit application »). No real data. -->
+<input type="text" aria-label="Search" placeholder="Search">
+<h1>Data Scientist</h1>
+<button id="easy" aria-label="Easy Apply to this job">Easy Apply</button>
+<dialog id="d">
+  <h2>Apply to Acme</h2>
+  <div class="step" id="s1">
+    <h3>Contact info</h3>
+    <label for="email">Email address*</label>
+    <select id="email" required><option value="">Select an option</option><option selected>camille@example.test</option></select>
+    <label for="code">Phone country code*</label>
+    <select id="code" required><option value="">Select an option</option><option>Switzerland (+41)</option><option>France (+33)</option></select>
+    <label for="tel">Mobile phone number*</label>
+    <input id="tel" type="tel" required value="06 00 00 00 00">
+    <label for="city">Enter city or location</label>
+    <input id="city" type="text" value="Lyon">
+  </div>
+  <div class="step" id="s2" hidden>
+    <h3>Resume</h3>
+    <div id="resumes">
+      <!-- As on linkedin.com: the name on a role=radio wrapper, an empty label. -->
+      <div role="radio" aria-label="Old_CV.docx"><input id="r1" type="radio" name="resume" checked><label for="r1"></label></div>
+      <div role="radio" aria-label="Other_Resume.pdf"><input id="r2" type="radio" name="resume"><label for="r2"></label></div>
+    </div>
+    <button type="button" id="upload">Upload resume</button>
+    <label for="letter">Cover letter</label>
+    <textarea id="letter" rows="4"></textarea>
+  </div>
+  <div class="step" id="s3" hidden>
+    <h3>Additional questions</h3>
+    <fieldset><legend>Are you legally authorized to work in Switzerland?*</legend>
+      <label><input type="radio" name="auth" value="Yes" required> Yes</label>
+      <label><input type="radio" name="auth" value="No"> No</label>
+    </fieldset>
+    <label for="years">How many years of work experience do you have with Python?*</label>
+    <input id="years" type="text" required>
+    <label for="salary">What is your expected annual salary (CHF)?*</label>
+    <input id="salary" type="text" required>
+    <label for="eng">English level*</label>
+    <select id="eng" required><option value="">Select an option</option><option>Native</option><option>Professional</option><option>Basic</option></select>
+  </div>
+  <div class="step" id="s4" hidden>
+    <h3>Review your application</h3>
+    <label><input type="checkbox" id="follow" checked> Follow Acme to stay up to date with their page.</label>
+  </div>
+  <div id="errors" role="alert"></div>
+  <button type="button" id="back" hidden>Back</button>
+  <button type="button" id="next">Next</button>
+  <button type="button" id="submit" hidden>Submit application</button>
+</dialog>
+<dialog id="leave"><p>Save this application?</p><button id="discard">Discard</button><button>Save</button></dialog>
+<div id="sent"></div>
+<script>
+  const d = document.getElementById('d');
+  let step = 1;
+  const show = () => {
+    for (let i = 1; i <= 4; i++) document.getElementById('s' + i).hidden = i !== step;
+    document.getElementById('next').hidden = step === 4;
+    document.getElementById('next').textContent = step === 3 ? 'Review' : 'Next';
+    document.getElementById('submit').hidden = step !== 4;
+    document.getElementById('back').hidden = step === 1;
+  };
+  document.getElementById('easy').onclick = () => { d.showModal(); show(); };
+  const missing = () => {
+    const box = document.getElementById('s' + step);
+    for (const el of box.querySelectorAll('[required]')) {
+      if (el.type === 'radio') { if (!box.querySelector(`input[name="${el.name}"]:checked`)) return true; }
+      else if (!el.value) return true;
+    }
+    return false;
+  };
+  document.getElementById('next').onclick = () => {
+    if (missing()) { document.getElementById('errors').textContent = 'Please enter a valid answer'; return; }
+    document.getElementById('errors').textContent = '';
+    step++; show();
+  };
+  document.getElementById('upload').onclick = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.onchange = () => {
+      const name = input.files[0].name;
+      const card = document.createElement('div');
+      card.setAttribute('role', 'radio'); card.setAttribute('aria-label', name);
+      card.innerHTML = `<input id="r0" type="radio" name="resume"><label for="r0"></label>`;
+      document.getElementById('resumes').prepend(card);
+      card.querySelector('input').checked = true;
+      window.uploaded = name;
+    };
+    input.click();
+  };
+  document.getElementById('submit').onclick = () => {
+    window.followed = document.getElementById('follow').checked;
+    d.close();
+    document.getElementById('sent').textContent = 'Your application was sent to Acme!';
+    window.submitted = true;
+  };
+  d.addEventListener('cancel', (e) => { e.preventDefault(); document.getElementById('leave').showModal(); });
+  document.getElementById('discard').onclick = () => {
+    document.getElementById('leave').close(); d.close(); window.discarded = true;
+  };
+</script>
+</body></html>

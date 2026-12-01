@@ -367,13 +367,15 @@ def save_answer(conn: psycopg.Connection, job_id: int, *, key: str, question: st
     return row
 
 
-def submissions_today(conn: psycopg.Connection) -> int:
+def submissions_today(conn: psycopg.Connection, channel: str | None = None) -> int:
     """Candidatures sent by a submitter today (the candidate's day): the
-    daily cap counts these, not the ones the candidate sent by hand."""
+    daily cap counts these, not the ones the candidate sent by hand.
+    `channel`: only that channel (LinkedIn Easy Apply has its own cap)."""
     start = datetime.combine(datetime.now(CANDIDATE_TZ).date(), time(0), tzinfo=CANDIDATE_TZ)
     return conn.execute(
         "SELECT count(*) FROM applications WHERE status = 'envoyee' AND proof->>'mode' = 'soumetteur' "
-        "AND submitted_at >= %s AND submitted_at < %s", (start, start + timedelta(days=1))).fetchone()[0]
+        "AND submitted_at >= %s AND submitted_at < %s AND (%s::text IS NULL OR channel = %s)",
+        (start, start + timedelta(days=1), channel, channel)).fetchone()[0]
 
 
 def record_event(conn: psycopg.Connection, job_id: int, name: str, **fields: Any) -> None:
