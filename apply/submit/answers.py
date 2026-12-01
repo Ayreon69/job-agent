@@ -18,6 +18,7 @@ else the candidate decides.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -233,15 +234,21 @@ def validate(question: Question, value: str, chunk_id: str, quote: str, profile:
 
 def answer_questions(questions: list[Question], *, profile: Profile, zone: str, offer_title: str,
                      given: dict[str, str], memory: AnswerMemory, runner: Runner | None,
-                     model: str = "sonnet", effort: str = "low", salary: int | None = None) -> Answers:
+                     model: str = "sonnet", effort: str = "low", salary: int | None = None,
+                     replay: dict[str, tuple[str, str]] | None = None) -> Answers:
     """`given`: applications.answers of this candidature ({key: answer}).
-    `salary`: the annual expectation for the offer's country (identity.yaml)."""
+    `salary`: the annual expectation for the offer's country (identity.yaml).
+    `replay`: what the trial answered ({key: (value, source)}, TrialMemo)."""
     result = Answers()
     left: list[Question] = []
+    replay = replay or {}
     for q in questions:
         mine = given.get(q.key)
+        before = replay.get(q.key)
         if mine is not None and (not q.options or mine in q.options):
             result.answered.append(Answer(q, mine, "candidature"))
+        elif before is not None and (not q.options or before[0] in q.options):
+            result.answered.append(Answer(q, before[0], before[1]))
         elif (expected := salary_answer(q, salary)) is not None:
             result.answered.append(Answer(q, expected, SALARY_SOURCE))
         elif (remembered := memory.get(q)) is not None:
@@ -271,6 +278,36 @@ def answer_questions(questions: list[Question], *, profile: Profile, zone: str, 
     order = {q.key: i for i, q in enumerate(questions)}
     result.missing.sort(key=lambda q: order[q.key])    # asked in the form's order
     return result
+
+
+class TrialMemo:
+    """What a trial decided, replayed by the real run (session 32): the ✅
+    sends the values the notification showed, not a fresh decision of the
+    model. Kept in the dossier's folder (applications/<job_id>/essai.json,
+    outside git): {"answers": {key: [value, source]}, "mappings": {page
+    signature: {field key: source}}}."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = folder / "essai.json"
+        self.data: dict = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+
+    def given(self) -> dict[str, tuple[str, str]]:
+        return {k: tuple(v) for k, v in (self.data.get("answers") or {}).items()}
+
+    def keep_answers(self, answers: Answers) -> None:
+        self.data.setdefault("answers", {}).update({a.question.key: [a.value, a.source] for a in answers.answered})
+        self._save()
+
+    def mapping(self, signature: str) -> dict[str, str] | None:
+        return (self.data.get("mappings") or {}).get(signature)
+
+    def keep_mapping(self, signature: str, mapping: dict[str, str]) -> None:
+        self.data.setdefault("mappings", {})[signature] = mapping
+        self._save()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def to_json(answers: Answers) -> dict:

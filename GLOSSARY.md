@@ -179,11 +179,17 @@ voir `DOCUMENTATION.md`.
   (SmartRecruiters, Workable, SuccessFactors…), vers lequel renvoie le bouton
   « Postuler » d'une offre.
 - **Soumetteur** — le module qui envoie une candidature sur un canal
-  (`can_handle`, `submit`). Démarre toujours en **`dry_run`** : il remplit,
-  capture, et n'envoie pas. En réel seulement s'il est listé dans
-  `SUBMIT_REAL`.
+  (`can_handle`, `submit`). Fait toujours un **essai** avant la
+  notification ; envoie pour de vrai sur le ✅ qui suit, sauf s'il est
+  listé dans `SUBMIT_TRIAL_ONLY`.
 - **Essai** — une soumission en `dry_run` : formulaire rempli, captures,
-  aucun envoi, statut inchangé.
+  aucun envoi, statut inchangé. Celui d'avant la notification est rejoué
+  par l'envoi réel (`essai.json`).
+- **Essai réussi** (`trial_passed`) — un essai qui a rempli le formulaire
+  jusqu'au bouton d'envoi, sur les fichiers validés : la condition d'un
+  envoi réel.
+- **Prétentions** — le salaire annuel brut visé, par pays
+  (`salary_expectations`, hors git), réponse aux questions de salaire.
 - **Source d'un champ** — ce qu'un champ de formulaire externe doit
   recevoir, choisi par le modèle dans une liste fermée (`email`, `cv`,
   `question`, `consentement_obligatoire`…). Le modèle choisit la source,

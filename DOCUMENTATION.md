@@ -953,17 +953,29 @@ candidat (`applications.trace`).
 | `login.py` | `python -m apply.submit.login hellowork` : Chrome lancé **normalement** (pas piloté), le candidat se connecte et ferme la fenêtre. |
 
 **Garde-fous, avant d'ouvrir un navigateur.** Candidature `validee`,
-fichiers identiques aux validés en base (`approved_hash`) et sur disque ;
+fichiers identiques aux validés en base (`approved_hash`) et sur disque (un
+essai avant notification tourne aussi sur un dossier `en_attente`, sur ses
+fichiers du moment) ;
 aucune candidature au même poste déjà `envoyee` ; un soumetteur connaît le
 canal, sinon « envoi à la main » ; en mode réel, plafond `SUBMIT_DAILY_CAP`
 (10) d'envois automatiques par jour. Neon n'est pas tenu ouvert pendant que
 le navigateur travaille.
 
-**Modes.** Essai par défaut : formulaire rempli, captures, pas de clic
-final, statut inchangé (événement `essai_soumission`). Réel seulement pour
-les soumetteurs listés dans `SUBMIT_REAL` (`.env`), après avoir vu leurs
-captures ; pour le soumetteur ATS, site par site (`ats:<domaine>`, par
-exemple `ats:exemple.com`), chaque nouveau site démarrant en essai. Issues en réel : `envoyee` (page de confirmation + capture, sinon
+**Essai puis envoi (session 32, révision de l'ADR-015).** Tout dossier dont
+le canal a un soumetteur est d'abord **essayé** avant sa notification :
+formulaire rempli jusqu'au bouton d'envoi, captures, pas de clic final,
+statut inchangé (événement `essai_soumission`, mode essai, lié au
+`files_hash`). Les questions sans réponse sont posées avant la notification,
+puis l'essai recommence. La notification joint les captures et liste chaque
+valeur saisie avec sa source (prétentions comprises) ; le ✅ envoie alors
+pour de vrai, seulement si l'essai a rempli le formulaire sur ces mêmes
+fichiers (`trial_passed`). L'envoi réel rejoue l'essai : la correspondance
+des champs et les réponses choisies sont gardées dans
+`applications/<offre>/essai.json` (`TrialMemo`), le modèle n'est pas
+rappelé. Sans essai réussi (dossier validé sur le dashboard), la course est
+un essai suivi d'un bouton 📨 « Envoyer » (`envoi_demande`).
+`SUBMIT_TRIAL_ONLY` (`.env`, par soumetteur ou `ats:<domaine>`) garde un
+soumetteur ou un site en essai seul. Issues en réel : `envoyee` (page de confirmation + capture, sinon
 refusé), `a_completer` (bloqué avant l'envoi), `incertain` (clic fait, pas
 de confirmation) qui devient `a_completer` avec la raison et n'est **jamais**
 relancé, pour ne pas postuler deux fois.
@@ -1072,11 +1084,19 @@ soumetteur dans le même mode. Une question à texte libre (sans options) ou
 par le modèle. La mémoire commune ne garde jamais le salaire, redemandé à
 chaque offre.
 
-**Bot.** La notification dit d'avance ce que fera ✅ (essai, envoi réel, ou
-envoi à la main). Après ✅ confirmé, la soumission part dans un fil à part ;
-le compte rendu (champs, sources, issue) et les captures arrivent dans le
-chat. `/soumettre <offre>` fait de même pour un dossier validé sur le
-dashboard.
+**Bot.** Un dossier avec soumetteur n'est notifié qu'après son essai (un
+navigateur à la fois, dans un fil à part). La notification dit d'avance ce
+que fera ✅ : envoi réel via le soumetteur, ou envoi à la main (essai arrêté,
+CAPTCHA, compte obligatoire, pas de soumetteur). Après ✅ confirmé, l'envoi
+part dans un fil à part ; le compte rendu (valeurs, sources, issue) et les
+captures arrivent dans le chat. `/soumettre <offre>` lance un dossier validé
+sur le dashboard : essai puis 📨, ou envoi direct si un essai a déjà réussi.
+
+**Prétentions salariales.** `salary_expectations` d'`identity.yaml` (hors
+git) : un montant annuel brut par pays (€ en France, CHF en Suisse). Il
+répond aux questions de salaire annuelles (texte libre, ou l'option dont la
+fourchette le contient ; source `profil:pretentions`) et s'affiche dans la
+notification. Une question mensuelle ou horaire reste posée au candidat.
 
 ## 6. Règles métier critiques
 
@@ -1106,9 +1126,10 @@ elles ne sont jamais réinventées ailleurs dans le code :
 - **Validation par geste explicite** (session 27, ADR-015) : rien ne part
   vers un système externe sans un geste humain enregistré sur l'offre (✅
   Telegram ou bouton « Postuler »). Un verdict n'est pas une validation.
-  Tout soumetteur démarre en `dry_run`, `envoyee` exige une preuve, et un
-  CAPTCHA ou un contrôle anti-robot donne `a_completer`, sans contournement.
-  Aucun soumetteur n'existe encore : le pipeline s'arrête à l'analyse.
+  Tout soumetteur fait un essai avant la notification, et le ✅ n'envoie
+  que si cet essai a rempli le formulaire sur les mêmes fichiers (session
+  32). `envoyee` exige une preuve, et un CAPTCHA ou un contrôle anti-robot
+  donne `a_completer`, sans contournement.
 - **CV et lettre sans mobilité en France** : contrairement à l'analyse, ils
   n'en parlent pas du tout, pas même en négation.
 

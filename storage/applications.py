@@ -241,9 +241,14 @@ def record_submission(conn: psycopg.Connection, job_id: int, *, submitter: str, 
     current = get_application(conn, job_id)
     if current is None:
         raise ApplicationConflict(f"aucune candidature pour l'offre {job_id}")
-    if current["status"] != "validee":
+    if current["status"] == "en_attente" and dry_run:
+        # The trial before the notification (session 32): the files are the
+        # ones the notification will show.
+        if current["files_hash"] != files_hash:
+            raise ApplicationConflict("les fichiers essayés ne sont plus ceux du dossier")
+    elif current["status"] != "validee":
         raise ApplicationConflict(f"candidature {job_id} au statut {current['status']}, pas validee")
-    if not (current["files_hash"] == current["approved_hash"] == files_hash):
+    elif not (current["files_hash"] == current["approved_hash"] == files_hash):
         raise ApplicationConflict("les fichiers soumis ne sont pas ceux qui ont été validés")
     outcome = result["outcome"]
     fields = {"soumetteur": submitter, "mode": "essai" if dry_run else "reel", "files_hash": files_hash, **result}
@@ -283,6 +288,23 @@ SUBMISSION_EVENTS = ("questions_posees", "essai_soumission", "envoi_soumetteur",
 
 def _last_submission(app: dict) -> dict | None:
     return next((e for e in reversed(app.get("trace") or []) if e.get("event") in SUBMISSION_EVENTS), None)
+
+
+def last_trial(app: dict) -> dict | None:
+    """The last trial of the dossier's current files (an essai_soumission or
+    questions_posees event in mode essai), None if none ran on them."""
+    return next((e for e in reversed(app.get("trace") or [])
+                 if e.get("event") in ("essai_soumission", "questions_posees") and e.get("mode") == "essai"
+                 and e.get("files_hash") == app.get("files_hash")), None)
+
+
+def trial_passed(app: dict) -> bool:
+    """A trial filled the form up to its sending button, on the files that
+    are now the validated ones: the condition for a real send (ADR-015,
+    session 32: the candidate validated knowing what will be submitted)."""
+    trial = last_trial(app)
+    return bool(trial and trial["event"] == "essai_soumission" and trial.get("outcome") == "essai"
+                and app.get("approved_hash") in (None, app.get("files_hash")))
 
 
 def pending_questions(app: dict) -> list[dict]:
@@ -367,7 +389,7 @@ def to_notify(conn: psycopg.Connection) -> list[dict]:
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             """
-            SELECT a.job_id, a.files_hash, a.channel, a.destination, a.ats, a.dossier, a.notes,
+            SELECT a.job_id, a.files_hash, a.channel, a.destination, a.ats, a.dossier, a.notes, a.trace, a.answers,
                    j.title, j.company, j.location, j.url, j.score, j.geography_zone,
                    an.matches, an.gaps
             FROM applications a JOIN jobs j ON j.id = a.job_id LEFT JOIN analyses an ON an.job_id = a.job_id

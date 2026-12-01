@@ -64,3 +64,35 @@ nouvelle validation.
 - D'après la Phase 0, environ 3 offres non expirées sur 10 peuvent partir
   sur un clic (formulaires HelloWork et jobup). Les autres finissent en
   `a_completer`, avec le dossier prêt.
+
+## Révision (2026-12-01, session 32) : l'essai avant la notification
+
+Décision du candidat : n'avoir rien d'autre à faire que valider dans
+Telegram. Le passage en réel site par site (`SUBMIT_REAL`), après un
+premier essai validé à part, demandait deux gestes par site et laissait
+les sites nouveaux en essai.
+
+- Tout dossier dont le canal a un soumetteur est d'abord **essayé** sur le
+  site, avant la notification : formulaire rempli jusqu'au bouton d'envoi,
+  captures, rien envoyé (`essai_soumission`, mode essai, lié au
+  `files_hash`). Les questions sans réponse sont posées avant la
+  notification.
+- La notification montre l'essai : captures jointes, chaque valeur saisie
+  avec sa source, les prétentions salariales. Le ✅ est donné en voyant ce
+  qui sera soumis : c'est lui le geste, et il envoie pour de vrai.
+- Le ✅ n'envoie que si l'essai a rempli le formulaire **sur ces mêmes
+  fichiers** (`trial_passed`). Sinon (essai arrêté, CAPTCHA, compte
+  obligatoire, pas de soumetteur), le ✅ valide les PDF et l'envoi reste
+  à la main, comme avant.
+- Un dossier validé ailleurs (dashboard) sans essai réussi : la course est
+  un essai, puis le bouton 📨 « Envoyer » (geste tracé `envoi_demande`).
+- Remplace « Tout nouveau soumetteur démarre en `dry_run` » : tout
+  soumetteur fait un essai avant chaque notification.
+  `SUBMIT_TRIAL_ONLY` garde un soumetteur ou un site en essai seul : le
+  coupe-circuit du candidat quand un site se comporte mal.
+- Inchangés : un geste par offre, `envoyee` exige une preuve, plafond
+  quotidien, CAPTCHA → `a_completer`, jamais de contournement.
+
+Option écartée : envoyer sans essai préalable dès le ✅. Le candidat
+validerait des valeurs qu'il n'a pas vues (une prétention, une réponse à
+une question), et une erreur de remplissage partirait en son nom.

@@ -29,12 +29,13 @@ about the candidate is a question.
 Never: a sign-in or account creation (a password field → a_completer), a
 CAPTCHA, « Postuler via LinkedIn » or any third-party sign-in.
 
-Real mode is granted per site (SUBMIT_REAL=…,ats:softgarden.de), after the
-candidate has seen a dry run there: `mode_key`.
+Every dossier is tried on its site before the notification (apply/submit/run.py);
+a site can be kept in trials only: SUBMIT_TRIAL_ONLY=ats:softgarden.de (`mode_key`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -45,7 +46,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from apply.identity import Identity
-from apply.submit.answers import AnswerMemory, Question, answer_questions, norm, to_json
+from apply.submit.answers import AnswerMemory, Question, TrialMemo, answer_questions, norm, to_json
 from apply.submit.base import FieldFill, SubmissionInput, SubmissionResult
 from apply.submit.form import (
     CHOICE_KINDS, CONFIRMATION_RE, TEXT_KINDS, FormField, apply_control, decline_cookies, fill, final_button,
@@ -145,6 +146,12 @@ def map_fields(fields: list[FormField], offer: str, runner: Callable, model: str
             continue
         out[item["key"]] = item["source"]
     return out
+
+
+def page_signature(fields: list[FormField]) -> str:
+    """The same page as the trial's: same fields, labels, kinds and options."""
+    described = [[f.key, f.kind, f.label, f.required, f.options] for f in fields]
+    return hashlib.sha256(json.dumps(described, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def identity_values(identity: Identity, first: str, last: str, email: str, phone: str,
@@ -414,6 +421,7 @@ class AtsSubmitter:
         from apply.profile import load_profile
 
         profile_loader = self._profile_loader or load_profile
+        memo = TrialMemo(application.captures_dir.parent)
         with site_context(self._site) as context:
             page = context.new_page()
             page.goto(application.url, wait_until="domcontentloaded", timeout=45000)
@@ -434,7 +442,12 @@ class AtsSubmitter:
                     return result("a_completer", "le site demande une connexion ou un compte : jamais créé ni "
                                                  "utilisé par le soumetteur")
                 seen += [f"{f.label or f.name} ({f.kind}{', obligatoire' if f.required else ''})" for f in fields]
-                mapping = map_fields(fields, offer, runner)
+                # The real run fills what the trial showed: same page, same mapping.
+                signature = page_signature(fields)
+                mapping = memo.mapping(signature)
+                if mapping is None:
+                    mapping = map_fields(fields, offer, runner)
+                    memo.keep_mapping(signature, mapping)
                 plan = plan_page(fields, mapping, values, files, letter, application.zone)
                 logger.info("ats : étape %d, %d champ(s), %d à remplir, %d question(s), %d laissé(s)", step,
                             len(fields), len(plan.actions), len(plan.questions), len(plan.skipped))
@@ -445,7 +458,8 @@ class AtsSubmitter:
                     answers = answer_questions([q for _, q in plan.questions], profile=profile_loader(),
                                                zone=application.zone, offer_title=offer, given=application.answers,
                                                memory=memory, runner=runner,
-                                               salary=salary)
+                                               salary=salary, replay=memo.given())
+                    memo.keep_answers(answers)
                     if answers.missing:
                         capture(page, f"etape-{step}-questions")
                         asked = [{"question": q.text, "options": list(q.options)} for q in answers.missing]

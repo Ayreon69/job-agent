@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from apply.identity import Identity
-from apply.submit.answers import AnswerMemory, Answers, Question, answer_questions, to_json
+from apply.submit.answers import AnswerMemory, Answers, Question, TrialMemo, answer_questions, to_json
 from apply.submit.base import FieldFill, SubmissionInput, SubmissionResult
 from apply.submit.hellowork import captcha_in, cv_upload_name, letter_message
 
@@ -140,6 +140,7 @@ class JobupSubmitter:
         identity = (self._identity_loader or load_identity)()
         runner = self._runner or claude_runner
         memory = self._memory or AnswerMemory()
+        memo = TrialMemo(application.captures_dir.parent)   # the trial, replayed by the real run
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         application.captures_dir.mkdir(parents=True, exist_ok=True)
         captures: list[Path] = []
@@ -221,8 +222,9 @@ class JobupSubmitter:
             questions = [Question(q, YES_NO) for q in form.requirements]
             answers = answer_questions(questions, profile=load_profile(), zone=application.zone,
                                        offer_title=application.title, given=application.answers,
-                                       memory=memory, runner=runner,
-                                       salary=identity.salary(application.zone)) if questions else Answers()
+                                       memory=memory, runner=runner, salary=identity.salary(application.zone),
+                                       replay=memo.given()) if questions else Answers()
+            memo.keep_answers(answers)
             if answers.missing:
                 return result("questions", f"{len(answers.missing)} question(s) sans réponse dans le profil",
                               questions=to_json(answers)["a_poser"], answers=to_json(answers))

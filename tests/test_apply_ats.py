@@ -49,21 +49,21 @@ def test_pure() -> None:
            compatible("checkbox", "prenom"), compatible("email", "email"), compatible("select", "pays"),
            compatible("text", "lettre_texte"), compatible("textarea", "lettre_texte"), compatible("file", "question")],
           [True, False, True, False, True, True, False, True, False])
-    check("site du mode réel", (registrable("https://jobdb.softgarden.de/x"), registrable("https://careers.ex.com/j/1")),
-          ("softgarden.de", "ex.com"))
+    check("site (clé de SUBMIT_TRIAL_ONLY)", (registrable("https://jobdb.softgarden.de/x"),
+                                                registrable("https://careers.ex.com/j/1")), ("softgarden.de", "ex.com"))
     sub = AtsSubmitter()
     check("ATS : jamais LinkedIn, ni HelloWork / jobup (soumetteurs dédiés)",
           [sub.can_handle(u) for u in ("https://careers.ex.com/jobs/1", "https://www.linkedin.com/jobs/view/1",
                                        "https://fr.linkedin.com/x", "https://www.jobup.ch/fr/x", "mailto:a@b.c")],
           [True, False, False, False, False])
-    os.environ["SUBMIT_REAL"] = "hellowork,ats:ex.com"
-    check("mode réel par site", (mode_key(sub, "https://careers.ex.com/1"),
-                                 submit_mode({"channel": "externe", "destination": "https://careers.ex.com/1",
-                                              "url": "u"}, [sub]),
-                                 submit_mode({"channel": "externe", "destination": "https://autre.org/1", "url": "u"},
-                                             [sub])),
-          ("ats:ex.com", ("ats:ex.com", False), ("ats:autre.org", True)))
-    os.environ.pop("SUBMIT_REAL")
+    os.environ["SUBMIT_TRIAL_ONLY"] = "hellowork,ats:ex.com"
+    check("essai seul par site", (mode_key(sub, "https://careers.ex.com/1"),
+                                  submit_mode({"channel": "externe", "destination": "https://careers.ex.com/1",
+                                               "url": "u"}, [sub]),
+                                  submit_mode({"channel": "externe", "destination": "https://autre.org/1", "url": "u"},
+                                              [sub])),
+          ("ats:ex.com", ("ats:ex.com", True), ("ats:autre.org", False)))
+    os.environ.pop("SUBMIT_TRIAL_ONLY")
     check("téléphone reformaté par le site : même valeur", (same_value("tel", "+33600000000", "+33 6 00 00 00 00"),
                                                             same_value("text", "Lyon ", "Lyon")), (True, True))
     check("option voulue : accents et casse ignorés, début unique", (
@@ -166,6 +166,14 @@ def test_answers(tmp: Path) -> None:
     res = answer_questions([salary], profile=Profile(facts=[], tone_rules={}), zone="rhone_alpes", offer_title="x",
                            given={norm(salary.text): "48000"}, memory=memory, runner=None, salary=47000)
     check("la réponse du candidat pour cette offre l'emporte", res.answered[0].value, "48000")
+    nat = Question("Nationalité", ("Française", "Suisse"))
+    res = answer_questions([nat, salary], profile=Profile(facts=[], tone_rules={}), zone="rhone_alpes",
+                           offer_title="x", given={}, memory=memory, runner=lambda *a: calls.append(a),
+                           salary=47000, replay={nat.key: ("Française", "profil:constraints::x"),
+                                                 norm(salary.text): ("46000", SALARY_SOURCE)})
+    check("envoi réel : les réponses de l'essai rejouées telles quelles, sans le modèle",
+          ([(a.value, a.source) for a in res.answered], calls),
+          ([("Française", "profil:constraints::x"), ("46000", SALARY_SOURCE)], []))
     from apply.identity import Identity
     ident = Identity({"salary_expectations": {"france": 47000, "suisse": 95000}})
     check("prétentions par pays de l'offre", (ident.salary("rhone_alpes"), ident.salary("suisse_romande"),
@@ -261,6 +269,11 @@ def test_browser(tmp: Path) -> None:
           (filled.get("Civilité"), filled.get("Disposez-vous d'un permis de travail suisse ?"),
            filled.get("Prétentions salariales annuelles (format : 75000)")),
           (("Monsieur", "candidature"), ("non", "candidature"), ("95000", "candidature")))
+    from apply.submit.answers import TrialMemo
+    memo = TrialMemo(tmp / "une_page")
+    check("essai gardé pour l'envoi réel : correspondance de la page et réponses",
+          (len(memo.data.get("mappings") or {}), memo.given().get(norm("Civilité"))),
+          (1, ("Monsieur", "candidature")))
     check("essai : CV ciblé listé, jamais téléversé ; lettre à partir de la formule d'appel",
           (filled.get("Importer un CV"), filled.get("Lettre de motivation")),
           (("CV_Camille_Exemple.pdf", "dossier:cv.pdf (téléversé seulement en mode réel)"),
