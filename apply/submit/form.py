@@ -137,6 +137,10 @@ READ_JS = r"""
   const out = [];
   const groups = new Map();
   let n = 0;
+  // A star drawn by CSS (Workable, 6703: « * » in the ::after of the box's
+  // styled wrapper), out of the text: read on the box's own wrapper and label.
+  const cssStar = (el) => [el.parentElement, el.closest('label')].some(p => p &&
+    ['::before', '::after'].some(ps => /^["']\s*\*\s*["']$/.test(getComputedStyle(p, ps).content || '')));
   for (const el of document.querySelectorAll('input, select, textarea')) {
     const type = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text').toLowerCase();
     if (['hidden', 'submit', 'button', 'reset', 'image', 'password', 'search'].includes(type)) continue;
@@ -159,13 +163,17 @@ READ_JS = r"""
       f.options.push(ownLabel(el) || el.value);
       f.radios.push(el);
       if (el.required || el.getAttribute('aria-required') === 'true') f.required = true;
+      // Already chosen on arrival: a draft the site restored (Workable, 6703,
+      // drops `required` once a group is answered). Answered again and shown,
+      // never kept unseen.
+      if (el.checked) f.required = true;
       continue;
     }
     const key = prefix + (n++);
     el.setAttribute('data-ja-key', key);
     out.push({
       key, kind: type, raw: ownLabel(el) || el.placeholder || nearby(el),
-      required: el.required || el.getAttribute('aria-required') === 'true',
+      required: el.required || el.getAttribute('aria-required') === 'true' || (type === 'checkbox' && cssStar(el)),
       options: type === 'select' ? [...el.options].filter(o => o.value !== '' && !o.disabled).map(o => txt(o)) : [],
       name: el.name || el.id || '', maxlength: el.maxLength > 0 ? el.maxLength : null, multiple: !!el.multiple,
       listbox: type === 'text' && el.getAttribute('role') === 'combobox'

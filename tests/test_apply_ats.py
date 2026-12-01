@@ -66,6 +66,9 @@ def test_pure() -> None:
     os.environ.pop("SUBMIT_TRIAL_ONLY")
     check("téléphone reformaté par le site : même valeur", (same_value("tel", "+33600000000", "+33 6 00 00 00 00"),
                                                             same_value("text", "Lyon ", "Lyon")), (True, True))
+    check("montant formaté par le site : mêmes chiffres, pas un autre montant",
+          [same_value("text", got, "95000") for got in ("95,000", "95'000", "95 000", "95000.00", "9,500", "95,000.5")],
+          [True, True, True, True, False, False])
     check("option voulue : accents et casse ignorés, début unique", (
         match_option(["France", "Suisse"], "suisse"), match_option(["Oui", "Non"], "o"),
         match_option(["Suisse", "Suède"], "su")), ("Suisse", "Oui", None))
@@ -358,6 +361,19 @@ def test_styled_radio() -> None:
         check("radio stylé : le clic ne passe pas, le libellé coche l'option",
               (fill(page, field, "YES"), page.evaluate("document.querySelector('input[value=y]').checked")),
               ("YES", True))
+        page.set_content(STYLED_RADIO.replace(' required>', ' checked>').replace('value="y" ', 'value="y" '))
+        check("radio déjà coché à l'arrivée (brouillon restauré, sans required) : traité comme obligatoire",
+              next(f.required for f in read_fields(page)[0] if f.kind == "radio"), True)
+        page.set_content(CSS_STAR_BOXES)
+        check("case à cocher : astérisque dessiné en CSS → obligatoire ; sans astérisque → facultative",
+              [(f.label[:9], f.required) for f in read_fields(page)[0]], [("I consent", True), ("Newslette", False)])
+
+
+# Workable (6703): the « * » of a required consent is the ::after of the box's
+# styled wrapper, no required attribute.
+CSS_STAR_BOXES = """<style>.req::after{content:"*";color:red}</style><form>
+<label><div class="req" role="checkbox"><input type="checkbox" name="gdpr"></div><span>I consent to the processing</span></label>
+<label><div role="checkbox"><input type="checkbox" name="news"></div><span>Newsletter</span></label></form>"""
 
 
 def main() -> None:
