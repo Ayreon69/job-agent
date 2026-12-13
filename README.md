@@ -5,10 +5,10 @@ indexé et rédige une analyse de candidature pour chacune. **Aucune candidature
 ne part sans un geste humain explicite** sur l'offre concernée (ADR-015) : la
 décision reste humaine.
 
-**Démo (lecture seule) :** https://job-agent-otyo.onrender.com/
-— instance gratuite mise en veille, le premier chargement prend environ une minute.
+**Démo (lecture seule) :** https://ayreon69.github.io/job-agent/
+— copie statique du tableau de bord, réécrite après chaque passage du pipeline.
 
-Étude de cas complète : [rayan-jemai-portfolio.vercel.app/laboratoire/job-agent](https://rayan-jemai-portfolio.vercel.app/laboratoire/job-agent)
+Étude de cas complète : [rayanjemai.fr/laboratoire/job-agent](https://rayanjemai.fr/laboratoire/job-agent)
 
 ## Organisation du dépôt
 
@@ -60,9 +60,13 @@ LinkedIn
 - **Batch quotidien** : GitHub Actions (`.github/workflows/scrape-and-score.yml`)
   scrape, score et analyse les nouvelles offres, et écrit chacune dans Postgres
   dès qu'elle est traitée.
-- **Démo** : Render sert le dashboard en `API_MODE=readonly`. Le modèle d'embeddings
-  n'est pas chargé, ce qui fait passer la mémoire d'environ 800 Mo à 58 Mo et tient
-  dans l'offre gratuite.
+- **Démo publique** : après chaque batch, `.github/workflows/publish-demo.yml` écrit
+  la vue publique du dashboard en fichiers (`core/api/export_static.py`) et la publie
+  sur GitHub Pages. Aucun serveur à réveiller, et rien de réservé au propriétaire
+  (avis, analyses, candidatures) n'y est copié.
+- **Dashboard du propriétaire** : Render sert l'API en `API_MODE=readonly`. Le modèle
+  d'embeddings n'est pas chargé, ce qui fait passer la mémoire d'environ 800 Mo à
+  58 Mo et tient dans l'offre gratuite.
 
 ## Lancer en local
 
