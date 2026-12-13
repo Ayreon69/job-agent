@@ -7,7 +7,7 @@
 import { esc, icon, fmtDate, parseUtc, relTime } from "../format.js";
 import { store } from "../store.js";
 import { scorePill, zoneChip, toast } from "../ui.js";
-import { fetchApplications, fetchApplication, fetchApplicationDoc, postApprove, postIgnore, postSent } from "../api.js";
+import { fetchApplications, fetchApplication, fetchApplicationDoc, postApprove, postIgnore, postSent, isStatic } from "../api.js";
 
 let root;
 let ctx;
@@ -100,8 +100,10 @@ function renderLocked() {
     <div class="empty-state empty-state--big reveal" style="--d:1">
       ${icon("i-lock", "empty-state__lock")}
       <h3>Réservé au propriétaire.</h3>
-      <p>Les dossiers de candidature (CV, lettre) sont personnels : déverrouille le mode propriétaire pour les voir.</p>
-      <button type="button" class="btn btn--primary" data-unlock>${icon("i-lock")}Déverrouiller</button>
+      ${isStatic
+        ? "<p>Les dossiers de candidature (CV, lettre) sont personnels : ils ne figurent pas sur cette démo publique.</p>"
+        : `<p>Les dossiers de candidature (CV, lettre) sont personnels : déverrouille le mode propriétaire pour les voir.</p>
+      <button type="button" class="btn btn--primary" data-unlock>${icon("i-lock")}Déverrouiller</button>`}
     </div>`;
 }
 

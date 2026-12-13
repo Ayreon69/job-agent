@@ -2,6 +2,7 @@
 
 import { esc, icon, VERDICTS, VERDICT_META, ZONE_LABELS, SOURCE_LABELS, locationOf, cleanContract, cleanSalary, parsePublished, relDay, fmtDate, scoreTier, titleOf } from "./format.js";
 import { setVerdict, isNew, staleDays, STALE_AFTER } from "./store.js";
+import { isStatic } from "./api.js";
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -47,7 +48,9 @@ export async function decide(offer, verdict, { quiet = false } = {}) {
     return true;
   } catch (err) {
     showError(
-      err.status === 401
+      isStatic
+        ? "Lecture seule : sur cette démo publique, le tri des offres est réservé au propriétaire."
+        : err.status === 401
         ? "Lecture seule : déverrouille le mode propriétaire (cadenas en haut à droite) pour trier les offres."
         : `Impossible d'enregistrer l'avis (${err.message}).`,
     );
