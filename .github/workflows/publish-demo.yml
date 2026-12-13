@@ -1,0 +1,87 @@
+name: Publish static demo
+
+# Writes the public dashboard as a static site (core/api/export_static.py)
+# and publishes it on GitHub Pages. Why: the API on Render sleeps on its
+# free plan, so a visitor waited up to a minute for data that only changes
+# once a day, when the pipeline below has run.
+#
+# Read-only on the database, and only what GET /offers and GET /offers/{id}
+# already answer to a visitor: no verdict, no analysis, no candidature (the
+# export goes through the same function as the API, and its test checks it).
+# The owner's dashboard stays on Render, untouched.
+
+on:
+  workflow_run:
+    # After every pipeline run, whatever its outcome: each offer is stored
+    # as soon as it is processed, so the database is consistent even when a
+    # later step failed.
+    workflows: ["Scrape and score job offers"]
+    types: [completed]
+  push:
+    # The page itself changed.
+    branches: [master]
+    paths:
+      - "core/api/**"
+      - ".github/workflows/publish-demo.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-demo
+  cancel-in-progress: true
+    # Only the latest copy matters.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      PYTHONPATH: core
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check database secret
+        run: test -n "$DATABASE_URL" || { echo "Secret DATABASE_URL manquant"; exit 1; }
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install the export's dependencies
+        # The API and its database driver, nothing of the scoring stack
+        # (torch, ChromaDB): a few seconds instead of minutes. Versions are
+        # still the locked ones, through pip's constraints file.
+        run: pip install fastapi "psycopg[binary,pool]" python-dotenv -c docker/requirements-lock.txt
+
+      - name: Test the export (no database)
+        run: python core/tests/test_export_static.py
+
+      - name: Export the public dashboard
+        run: python -m api.export_static --out dist
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

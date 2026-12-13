@@ -4,7 +4,7 @@
 import { esc, icon, ZONE_LABELS, ZONE_ORDER, SOURCE_LABELS, fmtDate, fmtTime, relTime, startOfDay } from "../format.js";
 import { store, triageable } from "../store.js";
 import { $, wireTooltips } from "../ui.js";
-import { fetchHealth } from "../api.js";
+import { fetchHealth, isStatic } from "../api.js";
 
 let root;
 let health = null;
@@ -76,6 +76,7 @@ function rhythm(offers, weeks = 14, now = new Date()) {
 
 function healthCard() {
   if (!healthLoaded) return '<p class="muted">Vérification…</p>';
+  if (isStatic) return staticCard();
   if (!health) return `<p class="health health--bad">${icon("i-alert")}Endpoint /health injoignable ou dégradé.</p>`;
   const c = health.checks;
   const row = (ok, label, detail) => `<li class="${ok === null ? "is-na" : ok ? "is-ok" : "is-bad"}"><i></i><span>${label}</span><small>${detail}</small></li>`;
@@ -86,6 +87,18 @@ function healthCard() {
       ${row(c.embeddings_loaded, "Modèle d'embeddings", c.embeddings_loaded === null ? "non chargé — déploiement en lecture seule" : c.embeddings_loaded ? "chargé" : "échec du chargement")}
     </ul>
     <p class="muted small">${c.embeddings_loaded === null ? "Ce déploiement sert les résultats ; le scoring tourne chaque matin dans GitHub Actions." : "Mode complet : POST /analyze disponible."}</p>`;
+}
+
+// The static copy has no service to check: say what it is and how old.
+function staticCard() {
+  const at = health?.generated_at ? new Date(health.generated_at) : null;
+  const when = at && !Number.isNaN(at.getTime()) ? `du ${fmtDate(at, { day: "numeric", month: "long" })} à ${fmtTime(at)}` : "de date inconnue";
+  return `
+    <ul class="health-list">
+      <li class="is-ok"><i></i><span>Copie statique</span><small>${when}</small></li>
+      <li class="is-na"><i></i><span>Serveur</span><small>aucun — rien à réveiller</small></li>
+    </ul>
+    <p class="muted small">Cette page est réécrite après chaque passage du pipeline dans GitHub Actions. Le tri et les analyses détaillées restent sur le tableau de bord du propriétaire.</p>`;
 }
 
 export function render() {
@@ -135,7 +148,7 @@ export function render() {
         <p class="muted small">Premier passage enregistré : ${fmtDate(firstDay)}. ${store.lastRun ? `Dernier : ${relTime(store.lastRun)} (${fmtDate(store.lastRun, { day: "numeric", month: "long" })} à ${fmtTime(store.lastRun)}).` : ""} Les trous correspondent aux jours sans nouvelle offre — ou sans passage.</p>
       </figure>
       <figure class="panel">
-        <figcaption><h3>État du service</h3><span class="legend">GET /health</span></figcaption>
+        <figcaption><h3>État du service</h3><span class="legend">${isStatic ? "copie statique" : "GET /health"}</span></figcaption>
         <div id="health-host">${healthCard()}</div>
       </figure>
     </div>

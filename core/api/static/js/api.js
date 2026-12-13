@@ -20,7 +20,30 @@ export function setOwnerToken(token) {
   } catch {}
 }
 
+// Static mode: the page was written by api/export_static.py, which adds this
+// tag. There is no API behind it: the public answers of GET /offers and
+// GET /offers/{id} are JSON files next to the page, and everything the owner
+// does (verdicts, analyses, candidatures) stays on the API's own dashboard.
+export const isStatic = document.querySelector('meta[name="ja-mode"]')?.content === "static";
+
+async function staticFile(path) {
+  const res = await fetch(path);
+  if (!res.ok) {
+    const err = new Error(`GET ${path} -> ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
 async function request(method, url, body, token = ownerToken()) {
+  if (isStatic) {
+    // Nothing else is reachable here: answered like the API answers a
+    // visitor, so every caller's "read-only" branch applies.
+    const err = new Error(`${method} ${url} -> 401`);
+    err.status = 401;
+    throw err;
+  }
   const headers = {};
   if (body) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -33,9 +56,10 @@ async function request(method, url, body, token = ownerToken()) {
   return res.json();
 }
 
-export const fetchOffers = () => request("GET", "/offers");
-export const fetchOffer = (id) => request("GET", `/offers/${id}`);
-export const fetchHealth = () => request("GET", "/health").catch(() => null);
+export const fetchOffers = () => (isStatic ? staticFile("data/offers.json") : request("GET", "/offers"));
+export const fetchOffer = (id) => (isStatic ? staticFile(`data/offers/${id}.json`) : request("GET", `/offers/${id}`));
+// Static mode has no service to check: the card shows when the copy was made.
+export const fetchHealth = () => (isStatic ? staticFile("data/meta.json") : request("GET", "/health")).catch(() => null);
 export const postVerdict = (id, verdict) => request("POST", `/offers/${id}/verdict`, { verdict });
 // Whether `token` (default: the stored one) is the owner's.
 export const fetchOwner = (token) => request("GET", "/owner", undefined, token).then((r) => r.owner).catch(() => false);

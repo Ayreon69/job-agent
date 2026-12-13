@@ -3,7 +3,7 @@
 // from GET /offers and GET /offers/{id}; the only write is user_verdict.
 
 import { store, loadOffers, subscribe, pending, prefs } from "./store.js";
-import { fetchOwner, setOwnerToken } from "./api.js";
+import { fetchOwner, setOwnerToken, isStatic } from "./api.js";
 import { esc, icon, fold, searchText, companyOf, locationOf, fmtDate, relTime, titleOf } from "./format.js";
 import { $, $$, showError, reducedMotion, scorePill, newDot, decide } from "./ui.js";
 import { initDrawer, openDrawer, closeDrawer, drawerOpenId, setDrawerContext, step, refreshDrawerVerdict } from "./drawer.js";
@@ -208,7 +208,7 @@ function closePalette() {
 
 function renderPalette(q) {
   const terms = fold(q).split(/\s+/).filter(Boolean);
-  const cmds = COMMANDS.filter((c) => terms.every((t) => fold(c.label).includes(t)));
+  const cmds = COMMANDS.filter((c) => !(isStatic && c.icon === "i-lock") && terms.every((t) => fold(c.label).includes(t)));
   const offers = terms.length
     ? store.offers.filter((o) => {
         const h = searchText(o);
@@ -306,6 +306,8 @@ function closeHelp() {
 
 function updateOwnerButton() {
   const b = $("#toggle-owner");
+  // No owner mode on the static copy: there is no API to check a token.
+  b.hidden = isStatic;
   b.setAttribute("aria-pressed", String(store.owner));
   b.title = store.owner ? "Mode propriétaire actif — cliquer pour verrouiller" : "Déverrouiller le mode propriétaire";
   // Candidatures are personal: the tab only shows for the owner (the route
@@ -315,6 +317,7 @@ function updateOwnerButton() {
 }
 
 function ownerAction() {
+  if (isStatic) return;
   if (!store.owner) return openOwner();
   if (confirm("Verrouiller le mode propriétaire sur ce navigateur ?")) {
     setOwnerToken(null);
@@ -420,7 +423,7 @@ function loadingSkeleton(route) {
   el.innerHTML = `
     <p class="kicker">Chargement…</p>
     <div class="skeleton skeleton--hero"><i></i><i></i></div>
-    <p class="muted small">Sur la démo Render, une instance endormie met jusqu'à une minute à se réveiller.</p>`;
+    ${isStatic ? "" : `<p class="muted small">Sur la démo Render, une instance endormie met jusqu'à une minute à se réveiller.</p>`}`;
   view.prepend(el);
   view.classList.add("is-booting");
 }
@@ -460,7 +463,9 @@ async function boot() {
   try {
     await loadOffers();
   } catch (err) {
-    showError(`Impossible de charger les offres depuis l'API (${err.message}). Le serveur FastAPI est-il démarré ?`);
+    showError(isStatic
+      ? `Impossible de charger les offres (${err.message}).`
+      : `Impossible de charger les offres depuis l'API (${err.message}). Le serveur FastAPI est-il démarré ?`);
     return;
   }
   $$(".boot-skeleton").forEach((n) => n.remove());
